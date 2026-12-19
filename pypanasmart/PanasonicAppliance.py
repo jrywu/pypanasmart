@@ -61,7 +61,8 @@ class PanasonicAppliance:
         self.humidity = 0
         self.target_humidity = 60
         self.energy = EnergyMeter()
-        self.energy_cloud_time = None
+        self.energy_cloud_time = None      # last cloud power log that worked
+        self.energy_cloud_attempt = None   # last cloud power log request
         # REGISTER services from the module, once known (None: not asked).
         self.register_services = None
         self._register_tried = False
@@ -171,6 +172,14 @@ class PanasonicAppliance:
                 self.humidity_max = int(self.humidity_mode_list[-1][0:2])
                 if(self.debug):
                     _LOGGER.debug('Supported humidity mode list:'+json.dumps(self.humidity_mode_list))
+
+    def _status_failed(self, message):
+        """Log a failed status read; quiet while the cloud limit holds it."""
+        throttled = getattr(self.core, 'cloud_status_throttled', None)
+        if throttled is not None and throttled(self.device):
+            _LOGGER.debug(message + ' (cloud status limit)', self.name)
+        else:
+            _LOGGER.error(message, self.name)
 
     def _humidity_from_index(self, index):
         """Target humidity for a 0x04 index: the command list's label when
@@ -414,10 +423,14 @@ class PanasonicAppliance:
         now = now or datetime.datetime.now()
         if await self._async_update_energy_local(now):
             return True
-        if (not force_cloud and self.energy_cloud_time is not None and
-                (now - self.energy_cloud_time).total_seconds()
+        # The cloud limit holds in every case (force_cloud is kept for
+        # callers but no longer skips it), and a failed attempt counts too,
+        # so a broken cloud isn't asked again on every poll.
+        if (self.energy_cloud_attempt is not None and
+                (now - self.energy_cloud_attempt).total_seconds()
                 < ENERGY_CLOUD_INTERVAL):
             return False
+        self.energy_cloud_attempt = now
         return await self._async_update_energy_cloud(now)
 
     async def _async_update_energy_local(self, now):
@@ -507,7 +520,7 @@ class PanasonicAppliance:
             info = await self.core.device_status(self.device,[0,1,4])
             #                                    [0, 1, 4, 0x21, 2, 0xf, 3])
             if info is None or len(info) != 3:
-                _LOGGER.error("%s async_update() failed.", self.name)
+                self._status_failed("%s async_update() failed.")
                 return False
             else:
                 if info[0]['status'] is not None and info[0]['status'] == '0':
@@ -521,7 +534,7 @@ class PanasonicAppliance:
                     "%s:async_update():%s", self.name, json.dumps(self.get_status()))
             info = await self.core.device_status(self.device,[0x21,3,2,0xf])
             if info is None or len(info) != 4:
-                _LOGGER.error("%s async_update() failed.", self.name)
+                self._status_failed("%s async_update() failed.")
                 return False
             else:
                 self.target_temperature = int(info[1]['status'])
@@ -542,7 +555,7 @@ class PanasonicAppliance:
             info = await self.core.device_status(self.device,
                                                 [0x50, 0, 1, 7, 0xa, 4])
             if info is None or len(info) != 6:
-                _LOGGER.error("%s async_update() failed.", self.name)
+                self._status_failed("%s async_update() failed.")
                 return False
             else:
                 if(self.debug):
@@ -597,8 +610,7 @@ class PanasonicAppliance:
         if(self.debug): _LOGGER.debug('async_update_operation_mode()')
         info = await self.core.device_status(self.device, [0, 1])
         if info is None:
-            _LOGGER.error(
-                "%s:async_update_operation_mode() update status failed", self.name)
+            self._status_failed("%s:async_update_operation_mode() update status failed")
             return
         if info[0]['status'] is not None and info[0]['status'] == '1':
             self.power = 'on'
@@ -637,8 +649,7 @@ class PanasonicAppliance:
         _LOGGER.debug("async_update_temperatures")
         info = await self.core.device_status(self.device, [4, 0x21, 2, 0xf, 3])
         if info is None:
-            _LOGGER.error(
-                "%s:async_update_temperatures() update status failed", self.name)
+            self._status_failed("%s:async_update_temperatures() update status failed")
             return
         self.target_temperature = int(info[4]['status'])
         self.swing_mode = info[3]['status']
@@ -651,8 +662,7 @@ class PanasonicAppliance:
         _LOGGER.debug("async_update_humidity")
         info = await self.core.device_status(self.device, [4, 7, 0xa])
         if info is None:
-            _LOGGER.error(
-                "%s:async_update_humidity() update status failed", self.name)
+            self._status_failed("%s:async_update_humidity() update status failed")
             return
         self.humidity = int(info[1]['status']) #humity
         self.target_humidity = self._humidity_from_index(info[0]['status'])
@@ -786,8 +796,7 @@ class PanasonicAppliance:
 
         info = await self.core.device_status(self.device, command)
         if info is None:
-            _LOGGER.error(
-                "%s:async_update_fan_swing_mode() update status failed", self.name)
+            self._status_failed("%s:async_update_fan_swing_mode() update status failed")
             return
 
         if self.type == 1: #AC

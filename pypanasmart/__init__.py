@@ -1,6 +1,6 @@
 """Control Taiwan Panasonic Smart App appliances on the LAN (TaiSEIA 101 over
 the Wi-Fi module's SOAP port) and through the Smart App cloud."""
-__version__ = "2.1.0"
+__version__ = "2.1.1"
 import asyncio
 import logging
 import time
