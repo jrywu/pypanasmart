@@ -150,6 +150,8 @@ Each `PanaSmart` instance tracks its own limits.
 
 ## PanaSmart · Appliance list
 
+`async_login()`, `init()` and `async_init_local_only()` build the appliance list. `async_add_unlisted()` adds modules that the cloud list does not include. The methods in this section read or filter the list.
+
 | Methods without parameters | Behavior |
 | --- | --- |
 | `PanaSmart.get_all_appliances()` | Return the current appliance list or None before initialization. |
@@ -178,14 +180,6 @@ Each `PanaSmart` instance tracks its own limits.
 
 **Returns** `list[Appliance] / None` — Replaces the current list while preserving order. Returns None before initialization.
 
-### `async PanaSmart.async_update(force=False)`
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `force` | `bool` | `False` | True skips the 300-second appliance check for devices without a local module. False keeps that check. Cloud request limits apply in both cases. |
-
-**Returns** `list[bool]` — Updates appliances in order and returns one result per appliance. Returns an empty list when there are no appliances.
-
 <a name="status"></a>
 
 ## Appliance · Identity and status
@@ -201,6 +195,14 @@ Each `PanaSmart` instance tracks its own limits.
 | `Appliance.get_inside_temperature()`<br>`Appliance.get_outside_temperature()`<br>`Appliance.get_target_temperature()`<br>`async Appliance.get_temperatures()` | Read the indoor, outdoor or target temperature in °C. The last method returns a cached dictionary with temperatures, fan speed and swing settings. |
 | `Appliance.get_current_humidity()`<br>`Appliance.get_target_humidity()`<br>`Appliance.get_tank_full()` | Read current humidity, target humidity (%) or the full tank indicator. |
 | `async Appliance.async_update_operation_mode()`<br>`async Appliance.async_update_fan_swing_mode()`<br>`async Appliance.async_update_temperatures()`<br>`async Appliance.async_update_humidity()` | Refresh the operating mode, fan and swing settings, temperatures or humidity, respectively. |
+
+### `async PanaSmart.async_update(force=False)`
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `force` | `bool` | `False` | True skips the 300-second appliance check for devices without a local module. False keeps that check. Cloud request limits apply in both cases. |
+
+**Returns** `list[bool]` — Updates appliances in order and returns one result per appliance. Returns an empty list when there are no appliances.
 
 ### `async Appliance.async_update(force=False)`
 
@@ -281,6 +283,8 @@ Each `PanaSmart` instance tracks its own limits.
 <a name="features"></a>
 
 ## Appliance · Model features
+
+Each appliance type has a fixed feature table. `get_features()` filters the table with the module's REGISTER answer. A feature stays only if the module lists its service. A feature that writes also needs a writable service. Discovery gives the REGISTER answer to the appliance when it reads one. Otherwise the appliance reads it from the module at the first `async_update_features()`. Without a REGISTER answer, the command list decides, and only writable features are available.
 
 | Methods without parameters | Behavior |
 | --- | --- |

@@ -150,6 +150,8 @@
 
 ## PanaSmart · 家電清單
 
+`async_login()`、`init()` 和 `async_init_local_only()` 建立家電清單，`async_add_unlisted()` 加入雲端清單沒有的模組。本節的方法讀取或篩選這份清單。
+
 | 無參數方法 | 說明 |
 | --- | --- |
 | `PanaSmart.get_all_appliances()` | 傳回目前的家電清單。初始化前傳回 None。 |
@@ -178,14 +180,6 @@
 
 **傳回值** `list[Appliance] / None` — 取代目前清單並保留原順序。初始化前傳回 None。
 
-### `async PanaSmart.async_update(force=False)`
-
-| 參數 | 型別 | 預設值 | 說明 |
-| --- | --- | --- | --- |
-| `force` | `bool` | `False` | True 略過沒有本地模組時的 300 秒更新間隔。False 保留此間隔。兩者都受雲端狀態請求限制。 |
-
-**傳回值** `list[bool]` — 按清單順序逐台更新並傳回各台結果。無家電時傳回空清單。
-
 <a name="status"></a>
 
 ## Appliance · 識別與狀態
@@ -201,6 +195,14 @@
 | `Appliance.get_inside_temperature()`<br>`Appliance.get_outside_temperature()`<br>`Appliance.get_target_temperature()`<br>`async Appliance.get_temperatures()` | 讀取室內、室外或設定溫度（°C）。最後一項傳回含溫度、風速及擺風設定的快取字典。 |
 | `Appliance.get_current_humidity()`<br>`Appliance.get_target_humidity()`<br>`Appliance.get_tank_full()` | 讀取目前濕度、設定濕度（%）或水箱滿水狀態。 |
 | `async Appliance.async_update_operation_mode()`<br>`async Appliance.async_update_fan_swing_mode()`<br>`async Appliance.async_update_temperatures()`<br>`async Appliance.async_update_humidity()` | 分別更新運轉模式、風速與擺風、溫度或濕度。 |
+
+### `async PanaSmart.async_update(force=False)`
+
+| 參數 | 型別 | 預設值 | 說明 |
+| --- | --- | --- | --- |
+| `force` | `bool` | `False` | True 略過沒有本地模組時的 300 秒更新間隔。False 保留此間隔。兩者都受雲端狀態請求限制。 |
+
+**傳回值** `list[bool]` — 按清單順序逐台更新並傳回各台結果。無家電時傳回空清單。
 
 ### `async Appliance.async_update(force=False)`
 
@@ -281,6 +283,8 @@
 <a name="features"></a>
 
 ## Appliance · 機型功能
+
+每種家電類型有固定的功能表。`get_features()` 依模組的 REGISTER 回應篩選這份表：模組有列出的服務才保留，需要寫入的功能還須可寫入。探索時若讀到 REGISTER，會交給家電使用；否則家電在第一次 `async_update_features()` 時向模組讀取。沒有 REGISTER 時，改用指令清單，只提供可寫入的功能。
 
 | 無參數方法 | 說明 |
 | --- | --- |
