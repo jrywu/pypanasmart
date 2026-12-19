@@ -93,8 +93,9 @@ class PanasonicAppliance:
                         self.preset_mode_list.append(preset_mode)
                     if(self.debug):
                         _LOGGER.debug('Supported dehumi preset modes:'+json.dumps(self.preset_mode_list))
-                else:
-                    _LOGGER.error('Unsupported device type: %d', self.type)
+                elif self.type not in feat.FEATURES:
+                    _LOGGER.warning('Unsupported device type: %d', self.type)
+                # Other known types (purifier, ERV, ...) use features only.
                 if(self.debug):
                     _LOGGER.debug('Supported operation mode list:'+json.dumps(self.operation_mode_list))
             elif ctype == '0x02' and self.type == 1: #AC supported fan modes
