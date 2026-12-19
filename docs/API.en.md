@@ -91,7 +91,7 @@ Each `PanaSmart` instance tracks its own limits.
 | `arp` | `dict[str, str] / None` | `None` | Map MAC addresses to IP addresses. Keys contain 12 lowercase hexadecimal digits without separators. None reads /proc/net/arp. An empty dictionary skips the system table. |
 | `scan` | `bool` | `False` | True permits a network scan if manual mappings and ARP leave modules unresolved. False skips active discovery. |
 | `networks` | `Iterable[str] / None` | `None` | IPv4 networks in CIDR notation. Used only when scan is True and discovery is necessary. None reads connected networks from /proc/net/route. An empty list scans nothing. |
-| `cloud_only` | `Iterable[str] / None` | `None` | GWIDs to exclude from local resolution, regardless of case. None excludes no devices. Existing module bindings remain in place. |
+| `cloud_only` | `Iterable[str] / None` | `None` | GWIDs to exclude from local resolution, regardless of case. None excludes no appliances. Existing module bindings remain in place. |
 
 **Returns** `dict[str, str]` — Configures local control for account appliances. Returns a mapping of appliance names to local IP addresses.
 
@@ -108,7 +108,7 @@ Each `PanaSmart` instance tracks its own limits.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `enabled` | `bool` | Required | False disables cloud status reads and commands. True permits them for account devices. Appliances created by local-only discovery remain local. |
+| `enabled` | `bool` | Required | False disables cloud status reads and commands. True permits them for account appliances. Appliances created by local-only discovery remain local. |
 
 **Returns** `None` — Changes the cloud control setting. Energy logs use separate requests.
 
@@ -186,7 +186,7 @@ Each `PanaSmart` instance tracks its own limits.
 
 | Methods without parameters | Behavior |
 | --- | --- |
-| `Appliance.get_name()`<br>`Appliance.get_model()`<br>`Appliance.get_device_type()`<br>`Appliance.get_area_id()` | Return the name, model, numeric device type or area ID, respectively. |
+| `Appliance.get_name()`<br>`Appliance.get_model()`<br>`Appliance.get_device_type()`<br>`Appliance.get_area_id()` | Return the name, model, numeric appliance type or area ID, respectively. |
 | `Appliance.get_id()`<br>`Appliance.get_gwid()` | Both methods currently return the gateway ID (GWID). |
 | `Appliance.get_local_host()`<br>`Appliance.get_connection()` | Return the module IP address or None, and the connection label, respectively. Labels are local, cloud and cloud (local failing). |
 | `Appliance.get_status()` | Return cached status as a dictionary. Only air conditioners and dehumidifiers populate it. For other types, read individual features. |
@@ -200,7 +200,7 @@ Each `PanaSmart` instance tracks its own limits.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `force` | `bool` | `False` | True skips the 300-second appliance check for devices without a local module. False keeps that check. Cloud request limits apply in both cases. |
+| `force` | `bool` | `False` | True skips the 300-second appliance check for appliances without a local module. False keeps that check. Cloud request limits apply in both cases. |
 
 **Returns** `list[bool]` — Updates appliances in order and returns one result per appliance. Returns an empty list when there are no appliances.
 
@@ -208,7 +208,7 @@ Each `PanaSmart` instance tracks its own limits.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `force` | `bool` | `False` | True skips the 300-second appliance check for devices without a local module. False keeps that check. Cloud request limits apply in both cases. |
+| `force` | `bool` | `False` | True skips the 300-second appliance check for appliances without a local module. False keeps that check. Cloud request limits apply in both cases. |
 
 **Returns** `bool` — False indicates a failed main status read. True can include cached data and does not guarantee that every feature updated.
 
@@ -353,7 +353,7 @@ Each appliance type has a fixed feature table. `get_features()` filters the tabl
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `device` | `dict` | Required | Device metadata. CommandList.list contains command records with CommandType and Parameters. Repeated calls can append duplicate options. |
+| `device` | `dict` | Required | Appliance metadata. CommandList.list contains command records with CommandType and Parameters. Repeated calls can append duplicate options. |
 
 **Returns** `None` — Builds mode lists and numeric limits from the command list.
 

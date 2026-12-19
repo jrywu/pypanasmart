@@ -12,9 +12,9 @@ Python module for the Panasonic Smart App (IoT TW). It controls appliances local
 
 Works with Taiwan models that use the CZ-T006 or CZ-T007 module or built-in Wi-Fi.
 
-- **Local Device Control**<br>
+- **Local Appliance Control**<br>
   Control appliances directly over your local network.
-- **Local Device Status**<br>
+- **Local Appliance Status**<br>
   Get real-time appliance status updates without frequent cloud requests that could trigger account restrictions.
 - Optional account. pypanasmart finds appliances by scanning the local network
 - Every feature the module reports (ECONAVI, nanoeX, filter alert and more)
@@ -40,7 +40,7 @@ uv pip install pypanasmart
 
 # Usage
 
-[API reference](https://github.com/jrywu/pypanasmart/blob/main/docs/API.en.md) covers network selection, cloud rate limits, device controls and energy data.
+[API reference](https://github.com/jrywu/pypanasmart/blob/main/docs/API.en.md) covers network selection, cloud rate limits, appliance controls and energy data.
 
 ### Local control only
 
