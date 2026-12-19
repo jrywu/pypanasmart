@@ -1,4 +1,4 @@
-﻿"""Python example to control Panasonic smart appliances using SAAnet 4 standard."""
+"""Python example to control Panasonic smart appliances using SAAnet 4 standard."""
 
 # import argparse
 import asyncio
