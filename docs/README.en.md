@@ -1,4 +1,4 @@
-# pypanasmart
+﻿# pypanasmart
 
 [![PyPI](https://img.shields.io/pypi/v/pypanasmart)](https://pypi.org/project/pypanasmart/)
 [![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)](https://pypi.org/project/pypanasmart/)
@@ -12,7 +12,10 @@ Python module for the Panasonic Smart App (IoT TW). It controls appliances local
 
 Works with Taiwan models that use the CZ-T006 or CZ-T007 module or built-in Wi-Fi.
 
-- Local control that responds within seconds
+- **Local Device Control**<br>
+  Control appliances directly over your local network.
+- **Local Device Status**<br>
+  Get real-time appliance status updates without frequent cloud requests that could trigger account restrictions.
 - Optional account. pypanasmart finds appliances by scanning the local network
 - Every feature the module reports (ECONAVI, nanoeX, filter alert and more)
 - Cumulative energy per appliance
@@ -21,11 +24,23 @@ The [PanaSMART](https://github.com/jrywu/PanaSMART) Home Assistant integration i
 
 # Installation
 
-```
+Use pip or uv to install the package in an active virtual environment.
+
+### pip
+
+```sh
 pip install pypanasmart
 ```
 
+### uv
+
+```sh
+uv pip install pypanasmart
+```
+
 # Usage
+
+[API reference](https://github.com/jrywu/pypanasmart/blob/main/docs/API.en.md) covers network selection, cloud rate limits, device controls and energy data.
 
 ### Local control only
 
@@ -45,23 +60,32 @@ asyncio.run(main())
 
 ### With a Smart App account
 
+`token_path` specifies where to save the Smart App login token. The module creates the file after the first successful login and reuses it for subsequent logins. The default is `cptoken.json` in the system temporary directory.
+
+Do not publish or share this file.
+
 ```python
+import asyncio
 import aiohttp
 from pypanasmart import PanaSmart
 
-async with aiohttp.ClientSession() as session:
-    api = PanaSmart(token_path="/path/to/token.json")
-    await api.async_login("user", "password", session)
-    await api.async_setup_local(scan=True)
-    ac = api.get_appliance_by_name("LivingRoom")
-    await ac.async_set_feature("econavi", True)
+async def main():
+    async with aiohttp.ClientSession() as session:
+        api = PanaSmart(token_path="/path/to/token.json")
+        await api.async_login("user", "password", session)
+        await api.async_setup_local(scan=True)
+        ac = api.get_appliance_by_name("LivingRoom")
+        if ac is not None and ac.get_feature("econavi") is not None:
+            await ac.async_set_feature("econavi", True)
+
+asyncio.run(main())
 ```
 
 # Appendix
 
-### Supported devices
+### Supported appliances
 
-| Device type | Tested on |
+| Appliance type | Tested on |
 | ----------- | --------- |
 | Air conditioner | CS-UJ22BA2, CS-UJ36BA2, CS-UJ71BA2 |
 | Dehumidifier | F-Y24EX, F-YV34NNK |
