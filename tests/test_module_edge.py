@@ -63,6 +63,7 @@ class FakeModule:
         self.times.append(time.monotonic())
         if self.mode == 'stall':
             await asyncio.sleep(5)
+            writer.close()  # Python 3.12's wait_closed waits for every connection
             return
         if self.mode == 'garbage':
             writer.write(b'hello there')
@@ -105,7 +106,12 @@ class FakeModule:
 
     async def __aexit__(self, *exc):
         self.server.close()
-        await self.server.wait_closed()
+        if hasattr(self.server, 'close_clients'):  # Python 3.13+
+            self.server.close_clients()
+        try:
+            await asyncio.wait_for(self.server.wait_closed(), 1)
+        except asyncio.TimeoutError:
+            pass
 
     def module(self):
         return local.LocalModule('127.0.0.1', self.port)
