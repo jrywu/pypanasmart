@@ -11,6 +11,7 @@ import time
 import logging
 from .PanasonicAppliance import PanasonicAppliance
 from .local import LocalModule, LocalError
+from . import catalog
 
 # Codes the appliance code asks for but never reads; a module may not report them.
 LOCAL_OPTIONAL_CODES = (0x50,)
@@ -156,6 +157,15 @@ class core:
         if command_list is not None:
             _LOGGER.debug(
                 "Using hardcoded command list for model type %s (%s).",
+                dev_model_type,
+                dev.get('Model'),
+            )
+            return command_list
+
+        command_list = catalog.bundled_command_list(dev_model_type, dev_device_type)
+        if command_list is not None:
+            _LOGGER.debug(
+                "Using the bundled catalog's command list for model type %s (%s).",
                 dev_model_type,
                 dev.get('Model'),
             )

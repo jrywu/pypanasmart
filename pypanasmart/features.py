@@ -137,7 +137,136 @@ DEHUMIDIFIER_FEATURES = (
             icon='mdi:timer-play-outline'),
 )
 
-FEATURES = {1: AC_FEATURES, 4: DEHUMIDIFIER_FEATURES}
+# Device types below are built from the bundled catalog and TaiSEIA tables;
+# they could not be tried on real appliances. Writes are offered only where
+# the catalog or REGISTER says the service is writable, and nothing starts
+# a wash or a dry cycle remotely.
+MIN = 'min'
+HOURS = 'h'
+
+PURIFIER_FEATURES = (
+    Feature(0x00, 'power', '電源', SWITCH, needs_write=True, icon='mdi:power'),
+    Feature(0x01, 'fan_speed', '風量', SELECT, needs_write=True, icon='mdi:fan',
+            options={0: 'auto', 2: 'low', 3: 'medium', 4: 'high'}),
+    Feature(0x07, 'nanoe', 'nanoeX', SWITCH, needs_write=True, icon='mdi:atom'),
+    Feature(0x50, 'pm25', 'PM2.5', SENSOR, unit='µg/m³', device_class='pm25'),
+    Feature(0x51, 'pm25_level', 'PM2.5 等級', SENSOR, icon='mdi:blur'),
+    Feature(0x52, 'odor_level', '異味等級', SENSOR, icon='mdi:scent'),
+    Feature(0x53, 'off_timer', '時間到關', NUMBER, unit=MIN, minimum=0,
+            maximum=1440, needs_write=True, category=CONFIG,
+            icon='mdi:timer-off-outline'),
+)
+
+ERV_FEATURES = (
+    Feature(0x00, 'power', '運轉狀態', SWITCH, needs_write=True, icon='mdi:power'),
+    Feature(0x0F, 'error_code', '異常狀態', SENSOR, category=DIAGNOSTIC,
+            invalid=(0xFFFF,), icon='mdi:alert-circle-outline',
+            extra={'list_labels': True}),
+    Feature(0x15, 'ventilation_mode', '換氣模式', SELECT, needs_write=True,
+            options={1: 'heat_exchange', 2: 'normal'}, icon='mdi:hvac'),
+    Feature(0x50, 'on_timer', '時間到開', NUMBER, unit=HOURS, minimum=0,
+            maximum=23, needs_write=True, category=CONFIG,
+            icon='mdi:timer-play-outline'),
+    Feature(0x51, 'off_timer', '時間到關', NUMBER, unit=HOURS, minimum=0,
+            maximum=23, needs_write=True, category=CONFIG,
+            icon='mdi:timer-off-outline'),
+    Feature(0x52, 'filter_clean_reset', '清潔時間重置', BUTTON, press_value=0,
+            needs_write=True, category=CONFIG, icon='mdi:air-filter'),
+    Feature(0x52, 'filter_replace_reset', '更換時間重置', BUTTON, press_value=1,
+            needs_write=True, category=CONFIG, icon='mdi:air-filter'),
+    Feature(0x53, 'filter_clean_remaining', 'OA過濾器清掃剩餘時間', SENSOR,
+            unit=HOURS, device_class='duration', icon='mdi:air-filter'),
+    Feature(0x54, 'filter_replace_remaining', 'OA過濾器更換剩餘時間', SENSOR,
+            unit=HOURS, device_class='duration', icon='mdi:air-filter'),
+    Feature(0x55, 'filter_replace_cycle', 'OA過濾器更換週期', SELECT,
+            needs_write=True, category=CONFIG, icon='mdi:calendar-sync',
+            options={0: 'cycle_120', 1: 'cycle_150', 2: 'cycle_180'}),
+    Feature(0x56, 'fan_speed', '風量', SELECT, needs_write=True, icon='mdi:fan',
+            options={0: 'low', 1: 'high'}),
+)
+
+DRYER_FEATURES = (
+    Feature(0x00, 'power', '電源', SWITCH, needs_write=True, icon='mdi:power'),
+    Feature(0x01, 'run_state', '運轉狀態', SENSOR, device_class='enum',
+            options={0: 'stopped', 1: 'paused', 2: 'running'}),
+    Feature(0x02, 'heater', '加熱狀態', SENSOR, device_class='enum',
+            options={0: 'low', 1: 'high'}, icon='mdi:heat-wave'),
+    Feature(0x03, 'dry_mode', '運轉模式', SELECT, needs_write=True,
+            options={0: 'standard', 1: 'thick', 2: 'long', 3: 'short',
+                     4: 'reserved'}, icon='mdi:tumble-dryer'),
+    Feature(0x04, 'run_time', '運轉時間', NUMBER, unit=HOURS, minimum=0,
+            maximum=12, needs_write=True, icon='mdi:timer-outline'),
+    Feature(0x05, 'remaining_time', '剩餘時間', SENSOR, unit=MIN,
+            device_class='duration'),
+    Feature(0x06, 'dry_state', '乾燥狀態', SENSOR, device_class='enum',
+            options={0: 'fan', 1: 'drying'}),
+    Feature(0x08, 'fan_speed', '風量', SELECT, needs_write=True, icon='mdi:fan',
+            options={0: 'low', 1: 'medium', 2: 'high'}),
+    Feature(0x09, 'temperature', '溫度', SENSOR, unit='°C',
+            device_class='temperature'),
+    Feature(0x0A, 'error_code', '異常代碼', SENSOR, category=DIAGNOSTIC,
+            invalid=(0xFFFF,), icon='mdi:alert-circle-outline'),
+    Feature(0x0F, 'energy_total', '累計耗電', SENSOR, unit='kWh',
+            device_class='energy', extra={'state_class': 'total_increasing'}),
+    Feature(0x15, 'reservation_remaining', '預約殘時間', SENSOR, unit=MIN,
+            device_class='duration'),
+)
+
+WASHER_FEATURES = (
+    Feature(0x50, 'run_state', '運轉情報', SENSOR, device_class='enum',
+            options={1: 'standby', 2: 'running', 3: 'scheduled',
+                     4: 'scheduled', 5: 'finished'},
+            icon='mdi:washing-machine'),
+    Feature(0x54, 'stage', '工程訊息', SENSOR, icon='mdi:progress-clock',
+            extra={'list_labels': True}),
+    Feature(0x55, 'course', '行程別訊息', SENSOR, icon='mdi:format-list-bulleted',
+            extra={'list_labels': True}),
+    Feature(0x13, 'remaining_time', '洗衣殘時間', SENSOR, unit=MIN,
+            device_class='duration'),
+    Feature(0x41, 'remaining_time', '洗衣殘時間', SENSOR, unit=MIN,
+            device_class='duration'),
+    Feature(0x15, 'reservation_remaining', '預約殘時間', SENSOR, unit=MIN,
+            device_class='duration'),
+    Feature(0x19, 'error_code', '異常代碼', SENSOR, category=DIAGNOSTIC,
+            invalid=(0xFFFF,), icon='mdi:alert-circle-outline'),
+)
+
+_FRIDGE_LEVEL = {0: 'low', 2: 'medium', 4: 'high'}
+_FRIDGE_MODE = {0: 'inactive', 1: 'active', 2: 'available'}
+
+FRIDGE_FEATURES = (
+    Feature(0x00, 'freezer_setting', '冷凍庫溫設定', SELECT, needs_write=True,
+            options=_FRIDGE_LEVEL, icon='mdi:snowflake'),
+    Feature(0x01, 'fridge_setting', '冷藏庫溫設定', SELECT, needs_write=True,
+            options=_FRIDGE_LEVEL, icon='mdi:fridge-outline'),
+    Feature(0x57, 'partial_freeze_setting', '微凍結室溫設定', SELECT,
+            needs_write=True, options={**_FRIDGE_LEVEL, 6: 'ice_temperature'},
+            icon='mdi:snowflake-thermometer'),
+    Feature(0x0C, 'eco', 'ECO設定', SWITCH, needs_write=True, icon='mdi:leaf'),
+    Feature(0x50, 'defrosting', '除霜設定', BINARY, icon='mdi:snowflake-melt'),
+    Feature(0x52, 'ice_making_stop', '製冰停止', SWITCH, needs_write=True,
+            icon='mdi:cube-off-outline'),
+    Feature(0x53, 'quick_ice', '快速製冰', SWITCH, needs_write=True,
+            icon='mdi:cube-outline'),
+    Feature(0x56, 'fresh_freeze', '新鮮急凍結', SELECT, needs_write=True,
+            options={0: 'normal', 1: 'cool', 2: 'quick_cool', 3: 'quick_freeze'},
+            icon='mdi:snowflake-alert'),
+    Feature(0x5A, 'winter_mode', '冬季模式', SENSOR, device_class='enum',
+            options=_FRIDGE_MODE),
+    Feature(0x5B, 'shopping_mode', '購物模式', SENSOR, device_class='enum',
+            options=_FRIDGE_MODE),
+    Feature(0x5C, 'away_mode', '外出模式', SENSOR, device_class='enum',
+            options=_FRIDGE_MODE),
+)
+
+FEATURES = {1: AC_FEATURES, 2: FRIDGE_FEATURES, 3: WASHER_FEATURES,
+            4: DEHUMIDIFIER_FEATURES, 6: DRYER_FEATURES, 8: PURIFIER_FEATURES,
+            14: ERV_FEATURES}
+
+# The cloud's lists for these types name only writable services, so a
+# read-only feature needs REGISTER. The catalog lists of the other types
+# also name read-only services (PM2.5, remaining time, ...).
+WRITABLE_ONLY_LISTS = {1, 4}
 
 # Option keys are language-neutral; Home Assistant translates them
 # (Panasonic app wording: 亮 / 暗 / 關 / 自動).
@@ -175,7 +304,9 @@ def available_features(device_type, services=None, command_list=None):
                 continue
             if feature.needs_write and not service.get('writable'):
                 continue
-        elif feature.code not in cloud or not feature.needs_write:
+        elif feature.code not in cloud:
+            continue
+        elif not feature.needs_write and int(device_type or 0) in WRITABLE_ONLY_LISTS:
             continue
         result.append(feature)
     return result
@@ -213,6 +344,30 @@ def number_range(feature, service=None):
     return low, high
 
 
+def enum_states(feature):
+    """Distinct option keys of an enum SENSOR, in order."""
+    return list(dict.fromkeys((feature.options or {}).values()))
+
+
+def list_label(feature, raw, command_list):
+    """The label the command list gives this raw value (model-specific
+    lists such as a washer's courses), or None."""
+    for command in (command_list or {}).get('list', []):
+        try:
+            code = int(str(command['CommandType']), 16)
+        except (KeyError, ValueError):
+            continue
+        if code != feature.code:
+            continue
+        for param in command.get('Parameters') or []:
+            try:
+                if int(param[1]) == int(raw):
+                    return str(param[0]).strip() or None
+            except (TypeError, ValueError, IndexError):
+                continue
+    return None
+
+
 def decode(feature, raw):
     """Raw service value -> value to show (None for no reading)."""
     if raw is None:
@@ -225,6 +380,8 @@ def decode(feature, raw):
         return None
     if feature.platform == SWITCH:
         return raw == feature.on_off[1]
+    if feature.platform == SENSOR and feature.options:
+        return feature.options.get(raw)
     if feature.platform == BINARY:
         return raw != 0
     if feature.platform in (SENSOR, NUMBER):

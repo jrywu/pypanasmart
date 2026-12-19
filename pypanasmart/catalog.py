@@ -6,6 +6,10 @@ min/max range is not in the answer, so SERVICE_KINDS says it per service
 (per protocol, not per model). Labels are TaiSEIA's meaning, with
 Panasonic's names where Panasonic uses the service for its own feature.
 """
+import json
+from functools import lru_cache
+from importlib import resources
+
 from .local import enum_values
 
 ENUM, RANGE, RANGE_AUTO, TIMER = 'enum', 'range', 'rangeA', 'timer'
@@ -47,7 +51,47 @@ SERVICE_KINDS = {
     },
 }
 
-DEVICE_NAMES = {1: '冷氣機', 4: '除濕機'}
+DEVICE_NAMES = {1: '冷氣機', 2: '冰箱', 3: '洗衣機', 4: '除濕機', 6: '乾衣機',
+                8: '空氣清淨機', 14: '全熱交換器'}
+
+
+@lru_cache(maxsize=1)
+def _bundled():
+    """ModelType -> command list, from the bundled catalog (data/
+    command_list.json, from n71154plus/panasonic_taiseia_local, MIT; see
+    NOTICE). Same shape as the cloud's CommandList entries."""
+    try:
+        text = resources.files(__package__).joinpath(
+            'data/command_list.json').read_text(encoding='utf-8')
+        models = json.loads(text).get('CommandList', [])
+    except (OSError, ValueError):
+        return {}
+    catalog = {}
+    for model in models:
+        for entry in (model.get('JSON') or [])[:1]:
+            # The outer ModelType is what the cloud matches on; the inner
+            # one can differ (F657 holds F656's list) and is kept as an alias.
+            for key in (model.get('ModelType'), entry.get('ModelType')):
+                if key and key not in catalog:
+                    catalog[key] = dict(entry, Source='catalog')
+    return catalog
+
+
+def bundled_command_list(model_type, device_type=None):
+    """The bundled command list for a ModelType (and device type, when
+    given), or None."""
+    entry = _bundled().get(model_type or '')
+    if entry is None:
+        return None
+    if device_type is not None and int(entry.get('DeviceType') or 0) != int(device_type):
+        return None
+    return entry
+
+
+def bundled_model_types(device_type=None):
+    """Every ModelType in the bundled catalog, optionally for one type."""
+    return sorted(k for k, v in _bundled().items()
+                  if device_type is None or int(v.get('DeviceType') or 0) == int(device_type))
 
 
 def _command(code, name, kind, extra, service):
