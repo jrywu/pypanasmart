@@ -1,4 +1,5 @@
 """REGISTER answers from Jeremy's six modules (read Dec 19, 2026)."""
+import asyncio
 import pathlib
 import sys
 
@@ -144,3 +145,43 @@ def test_local_only_never_uses_cloud(monkeypatch):
     monkeypatch.setattr(local.LocalModule, 'read_all', down)
     assert asyncio.run(api.core.device_status(apps[0].device, [0x00])) is None
     assert asyncio.run(apps[0].async_update_energy()) is False
+
+
+def test_humidity_service_as_range_or_mask():
+    """F-Y24EX answers 0x04 as a range (hi 0, lo 6); F-YV34NNK as a mask."""
+    from pypanasmart import catalog
+    for hexstr in (STUDIO_DEHUMI, LIVING_DEHUMI):
+        reg = local.parse_register(local.parse_reply(body(hexstr)))
+        humidity = next(c for c in catalog.command_list_from_register(reg)['list']
+                        if c['CommandType'] == '0x04')
+        assert [p[0] for p in humidity['Parameters']] == [
+            '40%', '45%', '50%', '55%', '60%', '65%', '70%']
+
+
+def test_lan_only_studio_dehumidifier_reads_target_humidity():
+    """Regression: LAN-only F-Y24EX failed with IndexError on 0x04 = 4."""
+    from pypanasmart import catalog
+    from pypanasmart.core import core
+    from pypanasmart.PanasonicAppliance import PanasonicAppliance
+    reg = local.parse_register(local.parse_reply(body(STUDIO_DEHUMI)))
+    dev = catalog.device_from_scan({'host': 'x', 'mac': '02a0b0000001', 'register': reg},
+                                   'DehumiStudio')
+
+    class Module:
+        host, failures = 'x', 0
+        states = {0x50: 0xFFFF, 0x00: 1, 0x01: 6, 0x07: 55, 0x0A: 0, 0x04: 4,
+                  0x0E: 0, 0x09: 0}
+
+        async def read_all(self, max_age=2.0):
+            return dict(self.states)
+
+        async def register(self):
+            return reg
+
+    c = core()
+    c.local_modules[dev['GWID']] = Module()
+    c.cloud_control = False
+    a = PanasonicAppliance(dev, c)
+    assert asyncio.run(a.async_update(force=True))
+    assert a.target_humidity == 60 and a.humidity == 55
+    assert a._humidity_from_index(9) == 85  # past the list: TaiSEIA steps

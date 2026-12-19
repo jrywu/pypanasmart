@@ -13,6 +13,9 @@ from importlib import resources
 from .local import enum_values
 
 ENUM, RANGE, RANGE_AUTO, TIMER = 'enum', 'range', 'rangeA', 'timer'
+# A bit mask on some modules, a min/max index range on others (F-Y24EX
+# answers hi 0, lo 6 for 40%..70%; F-YV34NNK answers mask 0x007F).
+INDEX_SET = 'index_set'
 
 ON_OFF = {0: '關閉', 1: '開啟'}
 POWER = {0: '停止', 1: '運轉'}
@@ -43,7 +46,7 @@ SERVICE_KINDS = {
             4: '衣物乾燥', 5: '空氣清淨', 6: '濕度設定', 7: '防蹣',
             8: '除臭', 9: '智慧節能', 10: '快速除濕', 11: '靜音除濕'}),
         0x02: ('時間到關', TIMER, '小時'),
-        0x04: ('濕度設定', ENUM, {n: f'{40 + 5 * n}%' for n in range(13)}),
+        0x04: ('濕度設定', INDEX_SET, {n: f'{40 + 5 * n}%' for n in range(13)}),
         0x09: ('風向', ENUM, {0: '固定', 1: '向下', 2: '向上', 3: '自動'}),
         0x0D: ('nanoeX', ENUM, ON_OFF),
         0x0E: ('風量', ENUM, {0: '自動', 1: '弱', 2: '中', 3: '強'}),
@@ -97,7 +100,12 @@ def bundled_model_types(device_type=None):
 def _command(code, name, kind, extra, service):
     entry = {'CommandType': f'0x{code:02X}', 'CommandName': name,
              'ParameterUnit': ''}
-    if kind == ENUM:
+    if kind == INDEX_SET:
+        labels = extra or {}
+        entry['ParameterType'] = 'enum'
+        entry['Parameters'] = [[labels.get(v, f'{name} {v}'), v]
+                               for v in index_set_values(service)]
+    elif kind == ENUM:
         labels = extra or {}
         entry['ParameterType'] = 'enum'
         entry['Parameters'] = [[labels.get(v, f'{name} {v}'), v]
@@ -118,6 +126,19 @@ def _command(code, name, kind, extra, service):
                                ([['Min', min(steps)], ['Max', max(steps)]]
                                 if steps else []))
     return entry
+
+
+def index_set_values(service):
+    """Allowed indexes of a service that is either a bit mask or a
+    min/max range. A mask whose bits start at 0 with no gaps is taken as a
+    mask; otherwise, when the two bytes make a small ascending range, as
+    that range."""
+    values = enum_values(service)
+    contiguous = values and values == list(range(values[-1] + 1))
+    low, high = service.get('hi', 0), service.get('lo', 0)
+    if not contiguous and low <= high <= 15:
+        return list(range(low, high + 1))
+    return values
 
 
 def command_list_from_register(register):
