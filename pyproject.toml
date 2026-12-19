@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Unofficial library for Taiwan Panasonic Smart App (IoT TW) appliances: local LAN control (TaiSEIA 101) and the Smart App cloud"
 readme = "README.md"
 license = "Apache-2.0"
-license-files = ["LICENSE", "NOTICE"]
+license-files = ["LICENSE.md", "docs/NOTICE.md"]
 authors = [{ name = "Jeremy Wu" }]
 requires-python = ">=3.12"
 dependencies = ["aiohttp>=3.9", "aiofiles>=23"]

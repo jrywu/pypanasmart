@@ -62,7 +62,7 @@ DEVICE_NAMES = {1: '冷氣機', 2: '冰箱', 3: '洗衣機', 4: '除濕機', 6: 
 def _bundled():
     """ModelType -> command list, from the bundled catalog (data/
     command_list.json, from n71154plus/panasonic_taiseia_local, MIT; see
-    NOTICE). Same shape as the cloud's CommandList entries."""
+    docs/NOTICE.md). Same shape as the cloud's CommandList entries."""
     try:
         text = resources.files(__package__).joinpath(
             'data/command_list.json').read_text(encoding='utf-8')

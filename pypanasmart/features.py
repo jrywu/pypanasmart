@@ -9,7 +9,7 @@ Assistant or another) can build entities from get_features() without
 knowing service numbers.
 
 Service meanings follow the TaiSEIA 101 tables as used by tsunglung/taixia
-and n71154plus/panasonic_taiseia_local (see NOTICE).
+and n71154plus/panasonic_taiseia_local (see docs/NOTICE.md).
 """
 from dataclasses import dataclass, field
 
