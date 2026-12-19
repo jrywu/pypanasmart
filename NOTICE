@@ -13,8 +13,12 @@ Acknowledgements (reference material; no code was copied unless stated):
   (Apache-2.0): description of the SetSaanet SOAP interface on TCP 57223.
 - tsunglung/taixia: TaiSEIA 101 service tables.
 
-If code or data (such as a model command catalog) is later taken from any of
-these projects, its copyright notice and license terms are added here.
+Bundled data:
+
+- pypanasmart/data/command_list.json is the model command catalog from
+  n71154plus/panasonic_taiseia_local, used under the MIT License:
+  Copyright (c) 2026 n71154plus. The full license text is in
+  pypanasmart/data/LICENSE.command_list.
 
 Panasonic is a trademark of Panasonic Holdings Corporation. This project is
 not affiliated with or endorsed by Panasonic.

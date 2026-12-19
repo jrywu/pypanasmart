@@ -261,8 +261,13 @@ class PanasonicAppliance:
         return feat.number_range(feature, self._service(feature))
 
     def get_feature_value(self, feature):
-        """Decoded value (bool, number or raw option), or None."""
-        return feat.decode(feature, self.feature_values.get(feature.code))
+        """Decoded value (bool, number, option key or label), or None."""
+        raw = self.feature_values.get(feature.code)
+        if feature.extra.get('list_labels') and raw is not None:
+            label = feat.list_label(feature, raw, self.device.get('CommandList'))
+            if label is not None:
+                return label
+        return feat.decode(feature, raw)
 
     def get_feature_raw(self, feature):
         return self.feature_values.get(feature.code)

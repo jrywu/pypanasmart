@@ -29,7 +29,7 @@ Issues = "https://github.com/jrywu/pypanasmart/issues"
 packages = ["pypanasmart"]
 
 [tool.setuptools.package-data]
-pypanasmart = ["data/*.json"]
+pypanasmart = ["data/*.json", "data/LICENSE.command_list"]
 
 [tool.setuptools.dynamic]
 version = { attr = "pypanasmart.__version__" }

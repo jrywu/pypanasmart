@@ -1,7 +1,9 @@
 # pypanasmart
 
-Control Taiwan Panasonic Smart App appliances (air conditioners and
-dehumidifiers, with more device types through their TaiSEIA services):
+Control Taiwan Panasonic Smart App appliances: air conditioners and
+dehumidifiers (tested on real units), plus air purifiers, heat-recovery
+ventilators (ERV), clothes dryers, washing machines and refrigerators
+(built from a bundled model catalog, not yet tried on real appliances):
 
 - **On the LAN.** Each Panasonic Wi-Fi module (CZ-T006/T007, built-in
   PIOT-V2) answers TaiSEIA 101 frames over SOAP on TCP 57223 with no
@@ -67,6 +69,23 @@ an account (the cloud then only lists devices).
 Reads are harmless. Writes change the appliance, exactly as the Smart App
 or the remote would. The REGISTER, SERVICE LIST and read-all frames are
 read-only.
+
+## Device types
+
+| Type | Appliance | Features |
+|---|---|---|
+| 1 | Air conditioner | climate, ECONAVI, nanoeX, timers, filter, power, ... |
+| 4 | Dehumidifier | humidifier, fan, nanoeX, timers, power, ... |
+| 8 | Air purifier | power, fan speed, nanoeX, off timer, PM2.5, PM2.5 and odor level |
+| 14 | ERV | power, ventilation mode, fan speed, timers, filter reset and remaining hours |
+| 6 | Clothes dryer | power, mode, fan speed, run time, status, remaining time, temperature, energy |
+| 3 | Washing machine | read only: status, stage, course, remaining time, error |
+| 2 | Refrigerator | freezer/fridge settings, ECO, ice making, fresh freeze, modes |
+
+The command list for a model comes from the Smart App cloud when there is an
+account, then from the library's built-in lists, then from the bundled
+catalog (`pypanasmart.catalog.bundled_command_list`). On the LAN, the
+module's REGISTER answer decides which features exist.
 
 ## Development
 
