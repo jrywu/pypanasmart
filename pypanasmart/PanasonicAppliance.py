@@ -171,6 +171,20 @@ class PanasonicAppliance:
                 if(self.debug):
                     _LOGGER.debug('Supported humidity mode list:'+json.dumps(self.humidity_mode_list))
 
+    def _humidity_from_index(self, index):
+        """Target humidity for a 0x04 index: the command list's label when
+        it has one, else TaiSEIA's 40% + 5% per step."""
+        try:
+            index = int(index)
+        except (TypeError, ValueError):
+            return None
+        if 0 <= index < len(self.humidity_mode_list):
+            try:
+                return int(str(self.humidity_mode_list[index])[0:2])
+            except ValueError:
+                pass
+        return 40 + 5 * index
+
     def get_fan_mode_list(self):
         """Return list of supported fan modes."""
         return self.fan_mode_list
@@ -543,7 +557,7 @@ class PanasonicAppliance:
 
                 self.humidity = int(info[3]['status']) #humity
                 self.tank_full = info[4]['status'] == '1'
-                self.target_humidity = int(self.humidity_mode_list[int(info[5]['status'])][0:2]) #target humity
+                self.target_humidity = self._humidity_from_index(info[5]['status'])
                 await self.async_update_fan_swing_mode()
 
                 if(self.debug):
@@ -640,7 +654,7 @@ class PanasonicAppliance:
                 "%s:async_update_humidity() update status failed", self.name)
             return
         self.humidity = int(info[1]['status']) #humity
-        self.target_humidity = int(self.humidity_mode_list[int(info[0]['status'])][0:2]) #target humity
+        self.target_humidity = self._humidity_from_index(info[0]['status'])
         self.tank_full = info[2]['status'] == '1'
 
     async def get_temperatures(self):
@@ -844,7 +858,11 @@ class PanasonicAppliance:
         else:
             humi = int(humidity)
         humi = 5 * round(humi/5) #round to multiples of 5
-        humi_index = self.humidity_mode_list.index(str(humi)+'%')
+        label = str(humi) + '%'
+        if label in self.humidity_mode_list:
+            humi_index = self.humidity_mode_list.index(label)
+        else:  # TaiSEIA index: 40% + 5% per step
+            humi_index = max(0, (humi - 40) // 5)
         _LOGGER.debug("set_target_humidity() humidity=%s, index = %d", humi, humi_index)
         await self.core.device_control(self.device, 4, humi_index)
         await self.async_update_humidity()
