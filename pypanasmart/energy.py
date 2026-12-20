@@ -27,6 +27,11 @@ COUNTER_INVALID = (19999, 0xFFFF)
 COUNTER_WRAP = 0x10000
 # A jump bigger than this (in counter steps) is taken as a reset, not use.
 COUNTER_MAX_STEP = 2000
+# Smoothing between counter steps: the meter grows at the rate of the last
+# step interval while the appliance runs, and stays below the next step.
+SMOOTH_MAX_INTERVAL = 3 * 3600   # longer step intervals give no rate
+SMOOTH_HEADROOM = 0.005          # kWh kept below the next counter step
+SMOOTH_STEPS = 3                 # step intervals averaged for the rate
 LOG_HOURS = 48
 HOUR_FORMAT = '%Y-%m-%dT%H'
 
@@ -65,6 +70,11 @@ class EnergyMeter:
         self.cloud_seen = {}         # hour key -> cloud bucket already counted
         self.cloud_start = None      # first hour key the cloud path counted
         self.last_update = None
+        self.step_time = None        # when the counter last moved
+        self.step_rate = None        # kWh per second over the last intervals
+        self.step_history = []       # (time, step) of recent counter steps
+        self.shown_kwh = None        # smoothed value last given out
+        self.stopped = False         # appliance seen off since the last step
 
     # -- feeding ---------------------------------------------------------
 
@@ -88,6 +98,9 @@ class EnergyMeter:
             self.cloud_start = None
         else:
             self.counter = None
+        self.step_time = None
+        self.step_rate = None
+        self.step_history = []
 
     def update_counter(self, value, now=None):
         """Feed one raw lifetime counter reading. Returns True if used."""
@@ -103,6 +116,7 @@ class EnergyMeter:
                 step += COUNTER_WRAP  # 16-bit counter rolled over
             if 0 < step <= COUNTER_MAX_STEP:
                 self._add(step * COUNTER_KWH, hour_key(now))
+                self._note_step(step, now)
             elif step != 0:
                 _LOGGER.warning(
                     "Energy counter jumped from %s to %s; starting again "
@@ -111,6 +125,57 @@ class EnergyMeter:
         self.last_update = now
         self._prune(now)
         return True
+
+    def _note_step(self, step, now):
+        """Record a counter step and update the rate.
+
+        The rate is the energy of the last SMOOTH_STEPS step intervals
+        divided by their total time. An interval longer than
+        SMOOTH_MAX_INTERVAL, or one where the appliance was off, starts
+        the history again."""
+        if self.step_time is not None:
+            seconds = (now - self.step_time).total_seconds()
+            if not (0 < seconds <= SMOOTH_MAX_INTERVAL) or self.stopped:
+                self.step_history = []
+        else:
+            self.step_history = []
+        self.step_history.append((now, step))
+        self.step_history = self.step_history[-(SMOOTH_STEPS + 1):]
+        if len(self.step_history) >= 2:
+            first = self.step_history[0][0]
+            seconds = (now - first).total_seconds()
+            energy = sum(s for _, s in self.step_history[1:]) * COUNTER_KWH
+            self.step_rate = energy / seconds if seconds > 0 else None
+        else:
+            self.step_rate = None
+        self.step_time = now
+        self.stopped = False
+
+    def smoothed_kwh(self, now=None, running=True):
+        """The meter with the time since the last counter step filled in.
+
+        Only for the local counter. While the appliance runs, the meter
+        grows at the average rate of the last step intervals, and stays just below
+        the next 0.1 kWh step. The value never goes down. When the next
+        step arrives, the meter is exact again."""
+        value = self.energy_kwh
+        if value is None:
+            return None
+        extra = 0
+        if not running:
+            self.stopped = True
+        if (self.source == SOURCE_LOCAL and running and
+                self.step_rate is not None and self.step_time is not None):
+            now = now or datetime.datetime.now()
+            seconds = max(0, (now - self.step_time).total_seconds())
+            extra = min(self.step_rate * seconds,
+                        COUNTER_KWH - SMOOTH_HEADROOM)
+        shown = _round(value + extra)
+        if self.shown_kwh is not None and self.shown_kwh > shown:
+            shown = min(self.shown_kwh,
+                        _round(value + COUNTER_KWH - SMOOTH_HEADROOM))
+        self.shown_kwh = max(shown, value)
+        return self.shown_kwh
 
     def update_cloud(self, day_buckets, now=None):
         """Feed cloud hourly buckets: {date: [kWh for hour 0..23]}.
@@ -217,6 +282,7 @@ class EnergyMeter:
             'hours': dict(self.hours),
             'cloud_seen': dict(self.cloud_seen),
             'cloud_start': self.cloud_start,
+            'shown_kwh': self.shown_kwh,
             'last_update': (self.last_update.isoformat()
                             if self.last_update else None),
         }
@@ -235,8 +301,20 @@ class EnergyMeter:
                 stored = float(stored) if stored is not None else None
             except (TypeError, ValueError):
                 stored = None
-            if stored is not None and (value is None or stored > value):
-                value = stored
+            if stored is not None:
+                # The stored meter is exact. A larger value from outside can
+                # be a smoothed reading, which must not become the meter.
+                if value is not None and value > stored:
+                    shown = value
+                    value = stored
+                    try:
+                        saved = float(state.get('shown_kwh') or 0)
+                    except (TypeError, ValueError):
+                        saved = 0
+                    self.shown_kwh = _round(min(
+                        max(shown, saved), stored + COUNTER_KWH - SMOOTH_HEADROOM))
+                else:
+                    value = stored
         if value is not None and value >= 0 and (
                 self.energy_kwh is None or value > self.energy_kwh):
             self.energy_kwh = _round(value)

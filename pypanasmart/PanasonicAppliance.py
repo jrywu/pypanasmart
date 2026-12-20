@@ -1,4 +1,5 @@
 
+import collections
 import json
 import logging
 import datetime
@@ -11,6 +12,7 @@ _LOGGER = logging.getLogger(__name__)
 
 ASYNC_UPDATE_INTERVAL = 300
 ENERGY_CLOUD_INTERVAL = 300
+AVERAGE_SAMPLES = 10
 
 class PanasonicAppliance:
     """Panasonic IoT appliance class."""
@@ -59,6 +61,7 @@ class PanasonicAppliance:
         self.humidity_mode_list=[]
         self.tank_full = False
         self.humidity = 0
+        self.samples = {}                  # reading name -> recent values
         self.target_humidity = 60
         self.energy = EnergyMeter()
         self.energy_cloud_time = None      # last cloud power log that worked
@@ -462,9 +465,11 @@ class PanasonicAppliance:
         self.energy_cloud_time = now
         return self.energy.update_cloud(day_buckets, now)
 
-    def get_energy_kwh(self):
-        """Lifetime energy meter in kWh (only goes up), or None."""
-        return self.energy.energy_kwh
+    def get_energy_kwh(self, now=None):
+        """Lifetime energy meter in kWh (only goes up), or None. With the
+        local counter, the time since the last 0.1 kWh step is filled in
+        while the appliance runs (see EnergyMeter.smoothed_kwh)."""
+        return self.energy.smoothed_kwh(now, running=self.is_on())
 
     def get_energy_source(self):
         """'local' (module counter), 'cloud' (power log) or None."""
@@ -530,6 +535,7 @@ class PanasonicAppliance:
                     self.power = 'on'
                     self.operation_mode = self.ac_operation_mode_list[int(info[1]['status'])]
                 self.inside_temperature = int(info[2]['status'])
+                self._sample('inside_temperature', self.inside_temperature)
                 _LOGGER.debug(
                     "%s:async_update():%s", self.name, json.dumps(self.get_status()))
             info = await self.core.device_status(self.device,[0x21,3,2,0xf])
@@ -539,6 +545,7 @@ class PanasonicAppliance:
             else:
                 self.target_temperature = int(info[1]['status'])
                 self.outside_temperature = int(info[0]['status'])
+                self._sample('outside_temperature', self.outside_temperature)
                 if info[2]['status'] is not None and info[2]['status'] == '0':
                     self.fan_mode = 'auto'
                 else:
@@ -570,6 +577,7 @@ class PanasonicAppliance:
                         int(info[2]['status']), info[2]['status'])
 
                 self.humidity = int(info[3]['status']) #humity
+                self._sample('humidity', self.humidity)
                 self.tank_full = info[4]['status'] == '1'
                 self.target_humidity = self._humidity_from_index(info[5]['status'])
                 await self.async_update_fan_swing_mode()
@@ -654,7 +662,9 @@ class PanasonicAppliance:
         self.target_temperature = int(info[4]['status'])
         self.swing_mode = info[3]['status']
         self.inside_temperature = int(info[0]['status'])
+        self._sample('inside_temperature', self.inside_temperature)
         self.outside_temperature = int(info[1]['status'])
+        self._sample('outside_temperature', self.outside_temperature)
         self.fan_mode = info[2]['status']
 
     async def async_update_humidity(self):
@@ -665,6 +675,7 @@ class PanasonicAppliance:
             self._status_failed("%s:async_update_humidity() update status failed")
             return
         self.humidity = int(info[1]['status']) #humity
+        self._sample('humidity', self.humidity)
         self.target_humidity = self._humidity_from_index(info[0]['status'])
         self.tank_full = info[2]['status'] == '1'
 
@@ -689,6 +700,31 @@ class PanasonicAppliance:
     def get_inside_temperature(self):
         """Return inside temperatures."""
         return self.inside_temperature
+
+    def _sample(self, name, value):
+        """Keep the last AVERAGE_SAMPLES readings of a sensor value."""
+        recent = self.samples.setdefault(name, collections.deque(
+            maxlen=AVERAGE_SAMPLES))
+        recent.append(value)
+
+    def _average(self, name):
+        recent = self.samples.get(name)
+        if not recent:
+            return None
+        return round(sum(recent) / len(recent), 1)
+
+    def get_inside_temperature_average(self):
+        """Running average of the last readings of the inside temperature
+        (°C, 0.1 steps), or None before the first reading."""
+        return self._average('inside_temperature')
+
+    def get_outside_temperature_average(self):
+        """Running average of the outside temperature (°C), or None."""
+        return self._average('outside_temperature')
+
+    def get_current_humidity_average(self):
+        """Running average of the current humidity (%, 0.1 steps), or None."""
+        return self._average('humidity')
 
     def get_target_humidity(self):
         """Return the humidity we try to reach."""
