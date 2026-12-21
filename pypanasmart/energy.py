@@ -283,6 +283,8 @@ class EnergyMeter:
             'cloud_seen': dict(self.cloud_seen),
             'cloud_start': self.cloud_start,
             'shown_kwh': self.shown_kwh,
+            'step_history': [[t.isoformat(), n] for t, n in self.step_history],
+            'stopped': self.stopped,
             'last_update': (self.last_update.isoformat()
                             if self.last_update else None),
         }
@@ -345,5 +347,28 @@ class EnergyMeter:
                     self.last_update = datetime.datetime.fromisoformat(stamp)
                 except ValueError:
                     pass
+            if source == SOURCE_LOCAL:
+                self._restore_steps(state)
             restored = True
         return restored
+
+    def _restore_steps(self, state):
+        """Restore the recent counter steps, so the fill-in between steps
+        goes on after a restart."""
+        history = []
+        try:
+            for stamp, step in state.get('step_history') or []:
+                history.append((datetime.datetime.fromisoformat(stamp),
+                                int(step)))
+        except (TypeError, ValueError):
+            return
+        if not history:
+            return
+        history = history[-(SMOOTH_STEPS + 1):]
+        self.step_history = history
+        self.step_time = history[-1][0]
+        self.stopped = bool(state.get('stopped'))
+        if len(history) >= 2:
+            seconds = (history[-1][0] - history[0][0]).total_seconds()
+            energy = sum(n for _, n in history[1:]) * COUNTER_KWH
+            self.step_rate = energy / seconds if seconds > 0 else None

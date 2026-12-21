@@ -2,7 +2,7 @@
 
 [使用方法](../README.md) · [English](API.en.md)
 
-版本 2.2.0。公開類別為 `PanaSmart` 與 `Appliance`（`PanasonicAppliance` 的別名）。`async` 表示非同步方法。
+版本 2.2.1。公開類別為 `PanaSmart` 與 `Appliance`（`PanasonicAppliance` 的別名）。`async` 表示非同步方法。
 
 ## 目錄
 
@@ -195,6 +195,7 @@
 | `Appliance.get_inside_temperature()`<br>`Appliance.get_outside_temperature()`<br>`Appliance.get_target_temperature()`<br>`async Appliance.get_temperatures()` | 讀取室內、室外或設定溫度（°C）。最後一項傳回含溫度、風速及擺風設定的快取字典。 |
 | `Appliance.get_current_humidity()`<br>`Appliance.get_target_humidity()`<br>`Appliance.get_tank_full()` | 讀取目前濕度、設定濕度（%）或水箱滿水狀態。 |
 | `Appliance.get_inside_temperature_average()`<br>`Appliance.get_outside_temperature_average()`<br>`Appliance.get_current_humidity_average()` | 傳回最近 10 次讀值的平均（取到小數一位）。還沒有讀值時傳回 None。 |
+| `Appliance.get_samples_state(name)`<br>`Appliance.restore_samples(name, state, max_age=1800)` | 前者傳回某一數值最近的讀值，供重新啟動前保存；後者把保存的讀值放回平均。`name` 為 `inside_temperature`、`outside_temperature` 或 `humidity`。超過 `max_age` 秒的讀值不使用。 |
 | `async Appliance.async_update_operation_mode()`<br>`async Appliance.async_update_fan_swing_mode()`<br>`async Appliance.async_update_temperatures()`<br>`async Appliance.async_update_humidity()` | 分別更新運轉模式、風速與擺風、溫度或濕度。 |
 
 ### `async PanaSmart.async_update(force=False)`
@@ -367,7 +368,7 @@
 | `Appliance.get_energy_kwh()`<br>`Appliance.get_energy_source()`<br>`Appliance.get_energy_last_update()` | 取得累計用電量（kWh）、資料來源（local 或 cloud）或最後更新時間。 |
 | `Appliance.get_energy_state()` | 傳回含累計值、來源與歷史記錄的狀態字典。 |
 
-本地計數器每 0.1 kWh 跳一次。家電運轉時，`get_energy_kwh()` 依最近 3 次跳動的平均速率補上兩次跳動之間的用量。數值只增不減，停在下一次跳動之前；計數器跳動時回到實際值。家電關機或兩次跳動相隔超過 3 小時，平均速率重新計算。
+本地計數器每 0.1 kWh 跳一次。家電運轉時，`get_energy_kwh()` 依最近 3 次跳動的平均速率補上兩次跳動之間的用量。數值只增不減，停在下一次跳動之前；計數器跳動時回到實際值。家電關機、水箱滿水，或兩次跳動相隔超過 3 小時，就停止補值，平均速率重新計算。`get_energy_state()` 保存最近的跳動，還原後補值繼續。
 
 ### `async Appliance.async_update_energy(now=None, force_cloud=False)`
 

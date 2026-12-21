@@ -2,7 +2,7 @@
 
 [Usage](README.en.md) · [繁體中文](API.md)
 
-Version 2.2.0. The public classes are `PanaSmart` and `Appliance` (an alias for `PanasonicAppliance`). The prefix `async` marks coroutine methods.
+Version 2.2.1. The public classes are `PanaSmart` and `Appliance` (an alias for `PanasonicAppliance`). The prefix `async` marks coroutine methods.
 
 ## Contents
 
@@ -195,6 +195,7 @@ Each `PanaSmart` instance tracks its own limits.
 | `Appliance.get_inside_temperature()`<br>`Appliance.get_outside_temperature()`<br>`Appliance.get_target_temperature()`<br>`async Appliance.get_temperatures()` | Read the indoor, outdoor or target temperature in °C. The last method returns a cached dictionary with temperatures, fan speed and swing settings. |
 | `Appliance.get_current_humidity()`<br>`Appliance.get_target_humidity()`<br>`Appliance.get_tank_full()` | Read current humidity, target humidity (%) or the full tank indicator. |
 | `Appliance.get_inside_temperature_average()`<br>`Appliance.get_outside_temperature_average()`<br>`Appliance.get_current_humidity_average()` | Return the average of the last 10 readings, rounded to 0.1. Return None before the first reading. |
+| `Appliance.get_samples_state(name)`<br>`Appliance.restore_samples(name, state, max_age=1800)` | The first method returns the recent readings of one value, to store before a restart. The second method puts stored readings back into the average. `name` is `inside_temperature`, `outside_temperature` or `humidity`. Readings older than `max_age` seconds are not used. |
 | `async Appliance.async_update_operation_mode()`<br>`async Appliance.async_update_fan_swing_mode()`<br>`async Appliance.async_update_temperatures()`<br>`async Appliance.async_update_humidity()` | Refresh the operating mode, fan and swing settings, temperatures or humidity, respectively. |
 
 ### `async PanaSmart.async_update(force=False)`
@@ -367,7 +368,7 @@ Each appliance type has a fixed feature table. `get_features()` filters the tabl
 | `Appliance.get_energy_kwh()`<br>`Appliance.get_energy_source()`<br>`Appliance.get_energy_last_update()` | Read total energy in kWh, the source (local or cloud) or the last update time. |
 | `Appliance.get_energy_state()` | Return a state dictionary with the total, source and history. |
 
-The local counter moves in steps of 0.1 kWh. While the appliance runs, `get_energy_kwh()` fills in the energy between two steps at the average rate of the last 3 steps. The value never decreases and stays below the next step. At each counter step, the value is exact again. When the appliance turns off, or two steps are more than 3 hours apart, the rate starts again.
+The local counter moves in steps of 0.1 kWh. While the appliance runs, `get_energy_kwh()` fills in the energy between two steps at the average rate of the last 3 steps. The value never decreases and stays below the next step. At each counter step, the value is exact again. When the appliance turns off, the tank is full, or two steps are more than 3 hours apart, the fill-in stops and the rate starts again. `get_energy_state()` stores the recent steps, so the fill-in continues after a restore.
 
 ### `async Appliance.async_update_energy(now=None, force_cloud=False)`
 

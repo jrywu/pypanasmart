@@ -13,6 +13,7 @@ _LOGGER = logging.getLogger(__name__)
 ASYNC_UPDATE_INTERVAL = 300
 ENERGY_CLOUD_INTERVAL = 300
 AVERAGE_SAMPLES = 10
+SAMPLES_MAX_AGE = 1800   # stored readings older than this are dropped
 
 class PanasonicAppliance:
     """Panasonic IoT appliance class."""
@@ -469,7 +470,8 @@ class PanasonicAppliance:
         """Lifetime energy meter in kWh (only goes up), or None. With the
         local counter, the time since the last 0.1 kWh step is filled in
         while the appliance runs (see EnergyMeter.smoothed_kwh)."""
-        return self.energy.smoothed_kwh(now, running=self.is_on())
+        running = self.is_on() and not self.tank_full
+        return self.energy.smoothed_kwh(now, running=running)
 
     def get_energy_source(self):
         """'local' (module counter), 'cloud' (power log) or None."""
@@ -712,6 +714,28 @@ class PanasonicAppliance:
         if not recent:
             return None
         return round(sum(recent) / len(recent), 1)
+
+    def get_samples_state(self, name):
+        """Recent readings of one sensor value, to keep between restarts.
+        name is 'inside_temperature', 'outside_temperature' or 'humidity'."""
+        return {'time': datetime.datetime.now().isoformat(),
+                'samples': list(self.samples.get(name, []))}
+
+    def restore_samples(self, name, state, max_age=SAMPLES_MAX_AGE):
+        """Put stored readings back in front of the new ones. Readings
+        older than max_age seconds are not used. Returns True if used."""
+        try:
+            saved = datetime.datetime.fromisoformat(state['time'])
+            old = [float(v) for v in state['samples']]
+        except (KeyError, TypeError, ValueError):
+            return False
+        age = (datetime.datetime.now() - saved).total_seconds()
+        if not old or not 0 <= age <= max_age:
+            return False
+        recent = list(self.samples.get(name, []))
+        self.samples[name] = collections.deque(
+            old + recent, maxlen=AVERAGE_SAMPLES)
+        return True
 
     def get_inside_temperature_average(self):
         """Running average of the last readings of the inside temperature

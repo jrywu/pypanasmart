@@ -90,3 +90,24 @@ def test_rate_is_averaged_over_several_steps():
     assert m.smoothed_kwh(at(105)) == round(0.4 + 0.3 * 15 / 90, 3)
     m.update_counter(104, at(120))   # oldest interval drops out
     assert m.smoothed_kwh(at(130)) == round(0.5 + 0.3 * 10 / 100, 3)
+
+
+def test_fill_in_goes_on_after_a_restart():
+    m = meter_with_rate()
+    before = m.smoothed_kwh(at(40))
+    state = m.export_state()
+    fresh = EnergyMeter()
+    fresh.restore(before, state)
+    assert fresh.energy_kwh == 0.2
+    assert fresh.smoothed_kwh(at(45)) == 0.25
+    fresh.update_counter(102, at(60))
+    assert fresh.smoothed_kwh(at(75)) == round(0.3 + 0.1 * 15 / 30, 3)
+
+
+def test_restart_without_steps_in_state():
+    m = meter_with_rate()
+    state = m.export_state()
+    del state['step_history']
+    fresh = EnergyMeter()
+    fresh.restore(None, state)
+    assert fresh.smoothed_kwh(at(45)) == 0.2

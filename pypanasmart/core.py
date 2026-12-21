@@ -140,6 +140,7 @@ class core:
         self.status_cache = {}        # device key -> {code: status string}
         self.login_lock = asyncio.Lock()
         self.CPToken = None
+        self.token_from_file = False
         # Where the Smart App token is cached between restarts. Callers
         # should pass their own path; the temp dir is only a fallback.
         self.cptoken_path = token_path or os.path.join(tempfile.gettempdir(), 'cptoken.json')
@@ -205,10 +206,11 @@ class core:
             'Connection': 'Keep-Alive'
         }
             
-        if os.path.isfile(self.cptoken_path):
+        if await asyncio.to_thread(os.path.isfile, self.cptoken_path):
             _LOGGER.debug("PanasonicSAA4Api.init() load CPToken from file")
-            with open(self.cptoken_path) as json_file:
-                response_json = json.load(json_file)
+            async with aiofiles.open(self.cptoken_path) as json_file:
+                response_json = json.loads(await json_file.read())
+                self.token_from_file = True
                 self.CPToken = response_json.get('CPToken')
                 self.refreshToken = response_json.get('RefreshToken')
                 self.expireTime = response_json.get('ExpireTime')
@@ -281,6 +283,7 @@ class core:
         except OSError as error:
             _LOGGER.warning("Unable to cache the token in %s: %s", self.cptoken_path, error)
         self.CPToken = response_json.get('CPToken')
+        self.token_from_file = False
         self.refreshToken = response_json.get('RefreshToken')
         self.expireTime = response_json.get('ExpireTime')
         self.MVersion = response_json.get('MVersion')
@@ -720,9 +723,14 @@ class core:
                         or response_json.get('StateMsg') in TOKEN_REJECTED_MESSAGES):
                     # The server rejected the CPToken before our expiry check
                     # noticed. Log in again and retry this request once.
-                    _LOGGER.warning(
-                        "fetch() endpoint %s rejected the CPToken: %s",
-                        endpoint, _redact(response_json))
+                    # A token saved before a restart is often expired. That
+                    # is normal; log in again without a warning.
+                    log = _LOGGER.info if self.token_from_file else _LOGGER.warning
+                    log("fetch() endpoint %s rejected the %sCPToken (%s); "
+                        "logging in again.", endpoint,
+                        'saved ' if self.token_from_file else '',
+                        _redact(response_json) if response_json else 'no details')
+                    self.token_from_file = False
                     if (retry_on_token_rejected
                             and await self._renew_rejected_token(rejected_token)):
                         headers = headers.copy()

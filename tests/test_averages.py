@@ -47,3 +47,42 @@ def test_average_keeps_only_last_samples():
     a._sample('outside_temperature', 21)
     a._sample('outside_temperature', 22)
     assert a.get_outside_temperature_average() == 21.5
+
+
+def test_samples_survive_a_restart():
+    a = dehumidifier()
+    for value in (50, 51, 52):
+        a._sample('humidity', value)
+    state = a.get_samples_state('humidity')
+    b = dehumidifier()
+    b._sample('humidity', 53)
+    assert b.restore_samples('humidity', state)
+    assert list(b.samples['humidity']) == [50, 51, 52, 53]
+    assert b.get_current_humidity_average() == 51.5
+
+
+def test_old_or_bad_samples_are_not_restored():
+    import datetime
+    a = dehumidifier()
+    old = {'time': (datetime.datetime.now()
+                    - datetime.timedelta(hours=2)).isoformat(),
+           'samples': [40, 41]}
+    assert not a.restore_samples('humidity', old)
+    assert not a.restore_samples('humidity', {'samples': [1]})
+    assert not a.restore_samples('humidity', None)
+    assert a.get_current_humidity_average() is None
+
+
+def test_energy_fill_in_stops_when_tank_is_full():
+    import datetime
+    a = dehumidifier()
+    t0 = datetime.datetime(2026, 12, 20, 10, 0)
+    m = a.energy
+    m.update_counter(99, t0 - datetime.timedelta(minutes=10))
+    m.update_counter(100, t0)
+    m.update_counter(101, t0 + datetime.timedelta(minutes=30))
+    a.power = 'on'
+    shown = a.get_energy_kwh(t0 + datetime.timedelta(minutes=45))
+    assert shown == 0.25
+    a.tank_full = True
+    assert a.get_energy_kwh(t0 + datetime.timedelta(minutes=55)) == shown
