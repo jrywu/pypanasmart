@@ -1,12 +1,12 @@
-from aiohttp import ClientSession, ClientError, ServerDisconnectedError, ClientResponseError
+from aiohttp import ClientSession
 from http import HTTPStatus
 from typing import Literal
 import asyncio
-import aiofiles
+import tempfile
+import threading
 import datetime
 import os
 import json
-import tempfile
 import time
 import logging
 from .PanasonicAppliance import PanasonicAppliance
@@ -95,28 +95,75 @@ TOKEN_REJECTED_MESSAGES = (
     '\u6b64CPToken\u5df2\u7d93\u903e\u6642', #此CPToken已經逾時
     '\u7121\u6cd5\u4f9d\u64da\u60a8\u7684CPToken,auth\u53d6\u5f97\u76f8\u95dc\u8cc7\u6599', #無法依據您的CPToken,auth取得相關資料
 )
-# Fields that never appear in logs.
-LOG_MASKED_KEYS = ('pw', 'memid', 'refreshtoken', 'auth')
-# Fields that appear in logs with only their last 4 characters.
-LOG_PARTIAL_KEYS = ('cptoken',)
+# Serialize file mutations in worker threads, including compare-and-delete.
+_cache_lock = threading.Lock()
 
 
-def _redact(value):
-    """Return a copy of value with credentials masked, for logging only."""
-    if isinstance(value, dict):
-        redacted = {}
-        for key, item in value.items():
-            name = str(key).lower()
-            if name in LOG_MASKED_KEYS:
-                redacted[key] = '***'
-            elif name in LOG_PARTIAL_KEYS and isinstance(item, str) and item:
-                redacted[key] = '***' + item[-4:]
-            else:
-                redacted[key] = _redact(item)
-        return redacted
-    if isinstance(value, list):
-        return [_redact(item) for item in value]
-    return value
+def _read_cache(path):
+    try:
+        if not os.path.isfile(path) or os.path.islink(path):
+            return None
+        with open(path, encoding='utf-8') as stream:
+            return json.load(stream)
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
+def _write_cache(path, token, expiry):
+    try:
+        with _cache_lock:
+            directory = os.path.dirname(os.path.abspath(path))
+            fd, temporary = tempfile.mkstemp(dir=directory)
+            try:
+                with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+                    json.dump({'CPToken': token, 'ExpireTime': expiry}, stream)
+                os.replace(temporary, path)
+            finally:
+                try:
+                    os.unlink(temporary)
+                except FileNotFoundError:
+                    pass
+    except OSError:
+        _LOGGER.warning("Could not save the login token.")
+
+
+def _remove_rejected_cache(path, rejected):
+    with _cache_lock:
+        cached = _read_cache(path)
+        if isinstance(cached, dict) and cached.get('CPToken') == rejected:
+            try:
+                os.remove(path)
+            except OSError:
+                _LOGGER.warning("Could not remove the rejected token.")
+
+
+def _expiry(reply):
+    """Check the token fields before changing client state."""
+    if not isinstance(reply, dict) or reply.get('State', 'success') != 'success':
+        return None
+    token = reply.get('CPToken')
+    if not isinstance(token, str) or not token or not token.isascii() or not token.isprintable() or ' ' in token:
+        return None
+    value = reply.get('ExpireTime')
+    if not isinstance(value, str) or len(value) != 14 or not value.isascii() or not value.isdigit():
+        return None
+    try:
+        expiry = datetime.datetime(int(value[:4]), *(int(value[i:i + 2]) for i in range(4, 14, 2)))
+    except ValueError:
+        return None
+    if (expiry - datetime.datetime.now()).total_seconds() <= 60:
+        return None
+    return expiry
+
+
+def _denied(reply):
+    if not isinstance(reply, dict) or reply.get('State') not in (None, 'fail'):
+        return False
+    message = reply.get('StateMsg')
+    return (reply.get('CPToken') in (None, '') and isinstance(message, str)
+            and message.strip().casefold().rstrip('。.!！') in (
+                '密碼錯誤', '密碼不正確', '密碼有誤', '帳號或密碼錯誤',
+                'invalid credentials', 'invalid password', 'incorrect password', 'wrong password'))
 
 
 class core:
@@ -141,9 +188,10 @@ class core:
         self.login_lock = asyncio.Lock()
         self.CPToken = None
         self.token_from_file = False
-        # Where the Smart App token is cached between restarts. Callers
-        # should pass their own path; the temp dir is only a fallback.
-        self.cptoken_path = token_path or os.path.join(tempfile.gettempdir(), 'cptoken.json')
+        self.cptoken_path = token_path
+        self._cache_owner = None
+        self._require_fresh_login = False
+        self._owns_session = False
         self.session = None
         self.devices = []
         # Cloud devices with no command list, waiting for REGISTER.
@@ -163,32 +211,44 @@ class core:
 
         for model in model_command_list:
             if model.get('ModelType') == dev_model_type and model.get('JSON'):
+                if not isinstance(model['JSON'], list) or not isinstance(model['JSON'][0], dict):
+                    raise ValueError
                 return model['JSON'][0]
 
-        command_list = HARDCODED_COMMAND_LISTS.get(dev_model_type)
-        if command_list is not None:
-            _LOGGER.debug(
-                "Using hardcoded command list for model type %s (%s).",
-                dev_model_type,
-                dev.get('Model'),
-            )
-            return command_list
+        return (HARDCODED_COMMAND_LISTS.get(dev_model_type)
+                or catalog.bundled_command_list(dev_model_type, dev_device_type))
 
-        command_list = catalog.bundled_command_list(dev_model_type, dev_device_type)
-        if command_list is not None:
-            _LOGGER.debug(
-                "Using the bundled catalog's command list for model type %s (%s).",
-                dev_model_type,
-                dev.get('Model'),
-            )
-            return command_list
+    def _set_token(self, reply, expiry, *, cached):
+        self.CPToken = reply['CPToken']
+        self.expireTime = reply['ExpireTime']
+        self.exp = expiry
+        self.refreshToken = reply.get('RefreshToken')
+        self.MVersion = reply.get('MVersion')
+        self.token_from_file = cached
+        self.valid_token = True
+        self.lastcall = datetime.datetime.now()
 
-        return None
-    
     async def init(self, username, password, session=None, host=PANASMARTHOST, retries=3):
         """Async initialization to setup connection to Panasonic SMART server."""
-        if self.debug:
-            _LOGGER.debug('init()')
+        if getattr(self, 'password', password) != password:
+            # A rejected password can be submitted again on the same client.
+            self._require_fresh_login = True
+        if self._owns_session and self.session is not session:
+            await self.session.close()
+            self._owns_session = False
+        if self.cptoken_path:
+            if self._cache_owner is None:
+                self._cache_owner = (host, username)
+            elif self._cache_owner != (host, username):
+                # Never reuse or overwrite a different account's file.
+                self.cptoken_path = None
+        self.valid_token = self.token_from_file = False
+        self.CPToken = self.refreshToken = self.expireTime = self.MVersion = None
+        self.last_login_error = self.last_login_success = self.last_login_failure = None
+        self.login_retries = self.exp = 0
+        self.lastcall = None
+        self.devices, self.unlisted_devices, self.appliances, self.area_list = [], [], [], []
+        self.local_modules, self._cloud_poll_start, self.status_cache = {}, {}, {}
         self.username = username
         self.password = password
         self.host = host
@@ -206,42 +266,18 @@ class core:
             'Connection': 'Keep-Alive'
         }
             
-        if await asyncio.to_thread(os.path.isfile, self.cptoken_path):
-            _LOGGER.debug("PanasonicSAA4Api.init() load CPToken from file")
-            async with aiofiles.open(self.cptoken_path) as json_file:
-                response_json = json.loads(await json_file.read())
-                self.token_from_file = True
-                self.CPToken = response_json.get('CPToken')
-                self.refreshToken = response_json.get('RefreshToken')
-                self.expireTime = response_json.get('ExpireTime')
-                self.MVersion = response_json.get('MVersion')
-                self.exp = (datetime.datetime(
-                                int(self.expireTime[0:4]),
-                                int(self.expireTime[4:6]),
-                                int(self.expireTime[6:8])) +
-                            datetime.timedelta(
-                                hours=int(self.expireTime[8:10]),
-                                minutes=int(self.expireTime[10:12]),
-                                seconds=int(self.expireTime[12:14])))
-                self.lastcall = datetime.datetime.now()
-                self.valid_token = True
-                # check if CP token is expiring
-                await self.check_access_token()
-        else:
-            _LOGGER.debug("init(): try to get a new token")
-            self.lastcall = datetime.datetime.now()
-            await self.get_access_token()
-        
-        appliance = await self.discover_devices()
-        if appliance is not None: 
-            return appliance
-            
-        if retries == 0:
-            # Finish all retries and got nothing.
-            _LOGGER.error(f'init() failed. {retries} retries to go.')
+        cached = None
+        if self.cptoken_path and not self._require_fresh_login:
+            cached = await asyncio.to_thread(_read_cache, self.cptoken_path)
+        expiry = _expiry(cached)
+        if expiry is not None:
+            self._set_token(cached, expiry, cached=True)
+        elif not await self.get_access_token():
             return None
-        return await self.init(username, password, session, host, retries=retries - 1)
-    
+
+        # Only discovery may retry. Never restart the login sequence here.
+        return await self.discover_devices(retries=retries, initial=True)
+
     async def get_access_token(self):
         """Get access token with username and password registered in SMART app."""
         if self.debug: _LOGGER.debug('get_access_token()')
@@ -260,41 +296,21 @@ class core:
             'PW': self.password}
         
         response_json = await self.fetch(method='POST', endpoint=LOGIN_ENDPOINT, headers=headers, data=payload, retries=0)
-        # 'auth' when the server answered without a token (wrong account or
-        # password), 'connect' when it didn't answer usefully, None on success.
-        if isinstance(response_json, dict) and response_json.get('CPToken'):
-            self.last_login_error = None
-        else:
-            self.last_login_error = 'auth' if isinstance(response_json, dict) else 'connect'
-        if not isinstance(response_json, dict) or not response_json.get('CPToken'):
+        expiry = _expiry(response_json)
+        if expiry is None:
+            self.CPToken = self.refreshToken = self.expireTime = self.MVersion = None
+            self.valid_token = self.token_from_file = False
+            self.last_login_error = 'auth' if _denied(response_json) else 'connect'
             self.login_retries += 1
             self.last_login_failure = datetime.datetime.now()
-            _LOGGER.error(
-                "Failed to get access token (%s consecutive failures). "
-                "Check username, password, and internet connection. Response: %s",
-                self.login_retries, _redact(response_json))
+            _LOGGER.warning("Login failed.")
             return False
-            
-        # Store token to file asynchronously
-        try:
-            async with aiofiles.open(self.cptoken_path, 'w') as outfile:
-                await outfile.write(json.dumps(response_json))
-            os.chmod(self.cptoken_path, 0o600)
-        except OSError as error:
-            _LOGGER.warning("Unable to cache the token in %s: %s", self.cptoken_path, error)
-        self.CPToken = response_json.get('CPToken')
-        self.token_from_file = False
-        self.refreshToken = response_json.get('RefreshToken')
-        self.expireTime = response_json.get('ExpireTime')
-        self.MVersion = response_json.get('MVersion')
-        self.exp = (datetime.datetime(
-                        int(self.expireTime[0:4]),
-                        int(self.expireTime[4:6]),
-                        int(self.expireTime[6:8])) +
-                    datetime.timedelta(
-                        hours=int(self.expireTime[8:10]),
-                        minutes=int(self.expireTime[10:12]),
-                        seconds=int(self.expireTime[12:14])))
+
+        self.last_login_error = None
+        self._set_token(response_json, expiry, cached=False)
+        self._require_fresh_login = False
+        if self.cptoken_path:
+            await asyncio.to_thread(_write_cache, self.cptoken_path, self.CPToken, self.expireTime)
         self.login_retries = 0
         self.last_login_failure = None
         self.last_login_success = datetime.datetime.now()
@@ -304,7 +320,7 @@ class core:
     async def check_access_token(self):
         """Check if the access token is expired and need to be refresh."""
         async with self.login_lock:
-            _LOGGER.debug(f'check_access_token() valid_token:{self.valid_token}, token expiry time:{self.exp}, lastcall:{self.lastcall} ')
+            _LOGGER.debug("Checking login token.")
             now = datetime.datetime.now()
             # CPToken expiring in 60 seconds or last call before 20mins
             if (not self.valid_token or (self.exp-now).total_seconds() < 60 or (now - self.lastcall).total_seconds() > 60*20):
@@ -327,7 +343,8 @@ class core:
                 _LOGGER.warning("Skip login: the rejected CPToken is less than %s seconds old.",
                                 LOGIN_RETRY_BACKOFF)
                 return False
-            self._remove_cached_token()
+            if self.cptoken_path:
+                await asyncio.to_thread(_remove_rejected_cache, self.cptoken_path, rejected_token)
             return await self._login_with_backoff()
 
     async def _login_with_backoff(self):
@@ -343,19 +360,15 @@ class core:
         self.lastcall = now
         return await self.get_access_token()
 
-    def _remove_cached_token(self):
-        """Remove the cached token file so a restart does not reuse a dead token."""
-        try:
-            os.remove(self.cptoken_path)
-        except FileNotFoundError:
-            pass
-        except OSError as error:
-            _LOGGER.warning("Unable to remove cached token %s: %s", self.cptoken_path, error)
-
-    async def discover_devices(self, retries=3):
+    async def discover_devices(self, retries=3, *, initial=False):
         """Discover devices registered in SMART app."""
         _LOGGER.debug('discover_devices()')
-        token_valid = await self.check_access_token()
+        # Initial discovery can renew only a token loaded from disk. A slow
+        # request must not turn a fresh login into a second password submission.
+        if initial and not self.token_from_file:
+            token_valid = self.valid_token
+        else:
+            token_valid = await self.check_access_token()
         if not token_valid:
             _LOGGER.error('No valid token.')
             return None
@@ -364,56 +377,57 @@ class core:
         headers['CPToken'] = self.CPToken
         del headers['auth']
 
-        response_json = await self.fetch(method='GET', endpoint=DISCOVER_ENDPOINT, headers=headers, retries=retries)
-        #_LOGGER.debug('discover_devices: response_json:%s', json.dumps(response_json))
-        if response_json is not None and isinstance(response_json, dict) and response_json.get('State')=='success':
-            gwlist = response_json.get('GwList')
-            model_command_list = response_json.get('CommandList')
-            #if(self.debug): _LOGGER.debug('discover_devices: gwlist:%s, command_list:%s', json.dumps(gwlist), json.dumps(model_command_list))
-            if len(gwlist) == 0:
-                _LOGGER.error("Please add gateways to your account first.")
-                return None
-            for gw in gwlist:
-                for dev in gw['Devices']:
-                    dev['GWID'] = gw['GWID']
-                    dev['auth'] = gw['Auth']
-                    dev['AreaID'] = gw['AreaID']
-                    dev['NickName'] = gw['NickName']
-                    dev['Model'] = gw['Model']
-                    dev['DeviceType'] = gw['DeviceType']
-                    dev['ModelType'] = gw['ModelType']
-                    dev['CommandList'] = self._find_command_list(model_command_list, dev)
-                    if dev['CommandList'] is None:
-                        # The module's REGISTER answer can fill this in once
-                        # it is found on the LAN (api.async_add_unlisted).
-                        _LOGGER.info(
-                            "No command list for %s (%s, model type %s) yet; "
-                            "it needs its module on the LAN.",
-                            dev.get('NickName'),
-                            dev.get('Model'),
-                            dev.get('ModelType'),
-                        )
-                        self.unlisted_devices.append(dev)
-                        continue
-                    self.devices.append(dev)
-                    appliance = PanasonicAppliance(dev, self, self.debug)
-                    self.appliances.append(appliance)
-                    if dev['AreaID'] not in self.area_list:
-                        self.area_list.append(dev['AreaID'])
-            _LOGGER.debug(
-                "devices: %s",
-                [
-                    {
-                        "NickName": device.get("NickName"),
-                        "DeviceType": device.get("DeviceType"),
-                        "ModelType": device.get("ModelType"),
-                        "Model": device.get("Model"),
-                    }
-                    for device in self.devices
-                ],
-            )
-            return self.appliances
-        return None
+        response_json = await self.fetch(
+            method='GET', endpoint=DISCOVER_ENDPOINT, headers=headers, retries=retries,
+            retry_on_token_rejected=not initial or self.token_from_file)
+        if not isinstance(response_json, dict) or response_json.get('State') != 'success':
+            return None
+        try:
+            # A model lookup can read the bundled catalog on first use.
+            parsed = await asyncio.to_thread(self._parse_devices, response_json)
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError):
+            _LOGGER.warning("Invalid appliance list.")
+            return None
+        self.devices, self.unlisted_devices, self.appliances, self.area_list = parsed
+        return self.appliances
+
+    def _parse_devices(self, reply):
+        """Publish discovery results only after every gateway passes validation."""
+        gateways = reply['GwList']
+        models = reply.get('CommandList')
+        if models is None:
+            models = []
+        if not isinstance(gateways, list) or not gateways or not isinstance(models, list):
+            raise ValueError
+        devices, unlisted, appliances, areas = [], [], [], []
+        for gw in gateways:
+            if not isinstance(gw, dict) or not isinstance(gw['Devices'], list) or not gw['Devices']:
+                raise ValueError
+            for key in ('GWID', 'Auth', 'ModelType', 'Model', 'NickName'):
+                if not isinstance(gw[key], str) or not gw[key].strip():
+                    raise ValueError
+            if not isinstance(gw['AreaID'], (int, str)) or isinstance(gw['AreaID'], bool) or not str(gw['AreaID']).strip():
+                raise ValueError
+            if not str(gw['DeviceType']).isdigit():
+                raise ValueError
+            for item in gw['Devices']:
+                if not isinstance(item, dict) or not str(item['DeviceID']).isdigit():
+                    raise ValueError
+                dev = dict(item, GWID=gw['GWID'], auth=gw['Auth'], AreaID=gw['AreaID'],
+                           NickName=gw['NickName'], Model=gw['Model'], DeviceType=gw['DeviceType'],
+                           ModelType=gw['ModelType'])
+                dev['CommandList'] = self._find_command_list(models, dev)
+                if dev['CommandList'] is None:
+                    unlisted.append(dev)
+                    continue
+                commands = dev['CommandList']['list']
+                if not isinstance(commands, list) or not commands:
+                    raise ValueError
+                devices.append(dev)
+                appliances.append(PanasonicAppliance(dev, self, self.debug))
+                if dev['AreaID'] not in areas:
+                    areas.append(dev['AreaID'])
+        return devices, unlisted, appliances, areas
 
     def set_local_host(self, gwid, host):
         """Use the module at host on the LAN for this GWID. host=None turns it off."""
@@ -433,9 +447,8 @@ class core:
             return None
         try:
             states = await module.read_all()
-        except LocalError as err:
-            _LOGGER.debug('%s: local read failed, using the cloud: %s',
-                          device.get('NickName'), err)
+        except LocalError:
+            _LOGGER.debug("Local read failed. Using the cloud.")
             return None
         missing = [c for c in commands if c not in states and c not in LOCAL_OPTIONAL_CODES]
         if missing and not self._local_only(device):
@@ -462,9 +475,8 @@ class core:
             return False
         try:
             return await module.write(int(device['DeviceType']), command_type, int(value))
-        except (LocalError, ValueError) as err:
-            _LOGGER.debug('%s: local command failed, using the cloud: %s',
-                          device.get('NickName'), err)
+        except (LocalError, ValueError):
+            _LOGGER.debug("Local command failed. Using the cloud.")
             return False
 
     @staticmethod
@@ -573,11 +585,9 @@ class core:
                     '?DeviceID=' + str(device['DeviceID']) +
                     '&commandType={0:#0{1}x}'.format(command_type+0x80, 4) +
                     '&Value=' + str(value))
-        if self.debug:
-            _LOGGER.debug('device_control() command url to send:'+ endpoint)
         response_json = await self.fetch(method='GET', endpoint=endpoint, headers=headers, data=None, retries=retries)
         if not isinstance(response_json, dict):
-            _LOGGER.error('device_control() got no response for %s.', endpoint)
+            _LOGGER.error('No response to the device command.')
             return False
         ok = response_json.get('status') == 'success'
         if ok:
@@ -630,9 +640,6 @@ class core:
             'unit': unit,
             'max_num': max_num,
         }
-        _LOGGER.debug(
-            "get_power_log() endpoint=%s unit=%s from=%s max_num=%s area_ids=%s",
-            POWER_LOG_ENDPOINT, unit, from_value, max_num, [area_id])
         return await self.fetch(
             method='POST',
             endpoint=POWER_LOG_ENDPOINT,
@@ -667,88 +674,58 @@ class core:
                     retry_on_token_rejected=True):
         """Generic fetch function to handle device control and logs."""
         if not await self._wait_for_request_slot():
-            _LOGGER.debug(
-                "fetch() skip %s: rate limited until %s.",
-                endpoint, self.rate_limited_until.strftime('%H:%M:%S'))
             return None
+        if endpoint == LOGIN_ENDPOINT:
+            retries = 0
         try:
             if self.session is None or self.session.closed:
-                _LOGGER.debug(f'fetch() session is not valid, create a new client session')
                 self.session = ClientSession()
-            
-            url = f'https://{self.host}{endpoint}'
-            json_data = None
-            if data is not None: 
-                json_data = json.dumps(data)
-            
-            _LOGGER.debug(f'fetch() retries:{retries}, url:{url}; header:{_redact(headers)}; data:{_redact(data)}')
-            response = await self.session.request(method=method, url=url, headers=headers, data=json_data, timeout=FETCH_TIMEOUT)
-            
-        except (asyncio.TimeoutError, ClientError, ServerDisconnectedError, ClientResponseError) as error:
-            _LOGGER.warning(f'fetch() error: {type(error).__name__}, {retries} retries to go.')
-            if retries == 0:
-                return None
-            return await self.fetch(method, endpoint, headers, data, retries=retries - 1)
-        except Exception as error:
-            _LOGGER.error(f'fetch() Unexpected exception: {type(error).__name__}, {error.args}')
-            if retries == 0:
-                return None
-            return await self.fetch(method, endpoint, headers, data, retries=retries - 1)
+                self._owns_session = True
+            _LOGGER.debug("fetch() sending cloud request")
+            response = await self.session.request(
+                method=method, url=f'https://{self.host}{endpoint}', headers=headers,
+                data=json.dumps(data) if data is not None else None,
+                timeout=FETCH_TIMEOUT, allow_redirects=False)
+        except Exception:
+            _LOGGER.warning("Cloud request failed.")
+            response = None
 
         if response is not None:
-            if response.status == HTTPStatus.OK:
-                response_json = await response.json()
-                if response_json is None:
-                    _LOGGER.warning(
-                        "fetch() endpoint %s returned empty JSON response.",
-                        endpoint)
-                return response_json
-            elif response.status == HTTPStatus.TOO_MANY_REQUESTS:
-                # An immediate retry makes the rate limit worse, so pause all requests.
-                self.rate_limited_until = (
-                    datetime.datetime.now()
-                    + datetime.timedelta(seconds=RATE_LIMIT_COOLDOWN))
-                _LOGGER.error(
-                    "fetch() endpoint %s: server rate limit (HTTP 429). "
-                    "No requests for %s seconds.", endpoint, RATE_LIMIT_COOLDOWN)
+            if not isinstance(getattr(response, 'status', None), int):
                 return None
-            elif response.status == HTTPStatus.EXPECTATION_FAILED:
+            if response.status in (HTTPStatus.OK, HTTPStatus.EXPECTATION_FAILED):
                 try:
-                    response_json = await response.json()
+                    reply = await response.json()
                 except Exception:
-                    response_json = None
-                rejected_token = headers.get('CPToken')
-                if rejected_token and (
-                        not isinstance(response_json, dict)
-                        or response_json.get('StateMsg') in TOKEN_REJECTED_MESSAGES):
-                    # The server rejected the CPToken before our expiry check
-                    # noticed. Log in again and retry this request once.
-                    # A token saved before a restart is often expired. That
-                    # is normal; log in again without a warning.
-                    log = _LOGGER.info if self.token_from_file else _LOGGER.warning
-                    log("fetch() endpoint %s rejected the %sCPToken (%s); "
-                        "logging in again.", endpoint,
-                        'saved ' if self.token_from_file else '',
-                        _redact(response_json) if response_json else 'no details')
-                    self.token_from_file = False
-                    if (retry_on_token_rejected
-                            and await self._renew_rejected_token(rejected_token)):
-                        headers = headers.copy()
-                        headers['CPToken'] = self.CPToken
+                    reply = None
+                if response.status == HTTPStatus.OK:
+                    return reply
+                if endpoint == LOGIN_ENDPOINT:
+                    return reply if _denied(reply) else None
+                rejected = headers.get('CPToken')
+                if rejected and (not isinstance(reply, dict)
+                                 or reply.get('StateMsg') in TOKEN_REJECTED_MESSAGES):
+                    if retry_on_token_rejected and await self._renew_rejected_token(rejected):
                         return await self.fetch(
-                            method, endpoint, headers, data, retries=0,
-                            retry_on_token_rejected=False)
+                            method, endpoint, dict(headers, CPToken=self.CPToken), data,
+                            retries=0, retry_on_token_rejected=False)
                     return None
-                if response_json is None:
-                    _LOGGER.error('fetch() server expectation failed. Login error')
-                return response_json
-            else:
-                _LOGGER.warning(
-                    "fetch() endpoint %s returned HTTP status %s.",
-                    endpoint, response.status)
-        
-        if retries == 0:
-            # Finish all retries and got nothing.
-            _LOGGER.error(f'fetch() failed. {retries} retries to go.')
+                return reply if endpoint != DISCOVER_ENDPOINT else None
+
+            release = getattr(response, 'release', None)
+            if release is not None:
+                release()
+            if response.status == HTTPStatus.TOO_MANY_REQUESTS:
+                self.rate_limited_until = (datetime.datetime.now()
+                                           + datetime.timedelta(seconds=RATE_LIMIT_COOLDOWN))
+                _LOGGER.warning("Cloud request rate limited.")
+                return None
+            if 300 <= response.status < 400:
+                _LOGGER.warning("Cloud redirect refused.")
+                return None
+            _LOGGER.warning("Cloud request returned an unexpected status.")
+
+        if retries <= 0:
             return None
-        return await self.fetch(method, endpoint, headers, data, retries=retries - 1)
+        return await self.fetch(method, endpoint, headers, data, retries=retries - 1,
+                                retry_on_token_rejected=retry_on_token_rejected)

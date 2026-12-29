@@ -26,13 +26,13 @@ The defects are present in commit `002c378` and earlier.
 
 1. `get_access_token()` sends the user name and password to `/api/Userlogin1`.
 2. The server returns a `CPToken`, a `RefreshToken`, and an `ExpireTime`.
-3. The client writes the reply to `/tmp/cptoken.json`.
+3. If the caller sets `token_path`, the client saves only `CPToken` and `ExpireTime`. It creates a private file with mode `0600` and replaces the cache atomically.
 4. Each API request sends the `CPToken` in a header.
 5. Before each request, `check_access_token()` logs in again in these conditions:
    - The token is marked invalid.
    - `ExpireTime` is less than 60 seconds away.
    - The last call was more than 20 minutes ago.
-6. At startup, the client loads the token from `/tmp/cptoken.json` if the file exists.
+6. At startup, the client checks the specified token file in a worker thread. It ignores unreadable, invalid or expired entries.
 
 The client does not use the `/api/RefreshToken1` endpoint. It always logs in again with the user name and password.
 
@@ -91,7 +91,7 @@ For 6 appliances, one poll sends 12 status requests and 6 power-log requests in 
 
 On the live system, this cause does not apply. On 2026-10-24, HA logged in at 22:57:32 host time. The `ExpireTime` was 2027-01-22 22:57:32, exactly 90 days later. Thus, the server and the host use the same time zone.
 
-On a different host, compare `ExpireTime` in `/tmp/cptoken.json` with the output of `date` in the HA container.
+If you use a token file, compare its `ExpireTime` with the output of `date` in the HA container.
 
 ## Comparison With osk2/panasonic_smart_app
 
@@ -124,7 +124,7 @@ Changes in [core.py](../pypanasmart/core.py):
 - **Detect a rejected token.** `fetch()` treats a 417 reply as a token rejection in these conditions:
   - The request sent a `CPToken`, and the body is not JSON.
   - The request sent a `CPToken`, and `StateMsg` is in `TOKEN_REJECTED_MESSAGES`.
-- **Recover from a rejected token.** `_renew_rejected_token()` deletes `/tmp/cptoken.json` and logs in. Then `fetch()` tries the request once more with the new token.
+- **Recover from a rejected token.** `_renew_rejected_token()` removes the configured cache only if it still holds the rejected token. It then logs in. Then `fetch()` tries the request once more with the new token.
 - **Prevent a login loop.** If the server rejects a token that is less than 60 seconds old, the client does not log in again. This case can occur when a device `auth` value is not valid.
 - **Keep command errors separate.** A 417 reply with `COMMAND_FAIL` or a device offline message does not start a login.
 - **Add a login lock.** `login_lock` covers the token check and the login. When many requests fail at the same time, only one login occurs.
@@ -132,10 +132,7 @@ Changes in [core.py](../pypanasmart/core.py):
 - **Make commands safe.** `device_control()` returns `False` when `fetch()` returns no response.
 - **Stop after a rate limit.** On HTTP 429, `fetch()` sends no retry. It sends no request to the server for `RATE_LIMIT_COOLDOWN` (60 seconds). Requests in this period return no response at once.
 - **Space requests.** Each request starts at least `REQUEST_SPACING` (1 second) after the start of the previous request. A lock keeps concurrent requests in a queue. Thus, one poll of 18 requests takes about 20 seconds. On 2026-10-24, the first live poll with spacing took 23 seconds. The osk2 integration uses 2 seconds.
-- **Remove credentials from logs.** `_redact()` masks credentials before `fetch()` writes headers, request bodies, and server replies to the log:
-  - `PW`, `MemId`, `RefreshToken`, and `auth` show as `***`.
-  - `CPToken` shows as `***` and its last 4 characters. Thus, you can see when the token changes.
-  - `async_setup_entry()` does not write the user name.
+- **Protect credentials.** The client omits request headers, payloads, server replies and exception text from cloud request logs.
 
 Changes in the appliance and the coordinator:
 
@@ -167,11 +164,7 @@ python3 examples/test_token_recovery.py
 | HTTP 429: no retry, and no request during the cooldown | Pass | Not run (added later) |
 | Concurrent requests start at least the spacing interval apart | Pass | Not run (added later) |
 
-To check the fix in HA:
-
-1. Set the log level of `custom_components.panasmart` to `debug`.
-2. Look for the message `rejected the CPToken`.
-3. Make sure that a successful request follows the message.
+To check recovery offline, run `python3 -m pytest -q tests/test_cloud_login.py`. These tests simulate the cloud replies and check the number of login requests.
 
 ## Open Items
 
@@ -179,4 +172,4 @@ To check the fix in HA:
 - The token lifetime is 90 days. The live login on 2026-10-24 confirms this value.
 - The server messages for a rejected token come from the osk2 constants. The server can use other messages.
 - HA logs written at the `debug` level before the log fix can contain the Panasonic password. Delete these logs, or change the password.
-- `/tmp/cptoken.json` holds the token as plain text. All accounts on the host share this file.
+- Older versions could leave a plain text token in `/tmp/cptoken.json`. The client no longer uses that file by default. Only the owner should remove it after checking its location and confirming that no other client needs it.

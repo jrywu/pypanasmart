@@ -98,7 +98,8 @@ class FakeSession:
         self.calls = []
         self.times = []
 
-    async def request(self, method, url, headers, data, timeout):
+    async def request(self, method, url, headers, data, timeout, allow_redirects):
+        assert allow_redirects is False
         endpoint = url.split('ems2.panasonic.com.tw', 1)[1].split('?', 1)[0]
         self.calls.append((endpoint, headers.get('CPToken')))
         self.times.append(time.monotonic())

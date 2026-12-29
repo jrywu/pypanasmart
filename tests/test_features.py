@@ -11,12 +11,10 @@ from pypanasmart.core import (  # noqa: E402
     UJ_COMMAND_LIST, core)
 from pypanasmart.PanasonicAppliance import (  # noqa: E402
     PanasonicAppliance)
-from test_register import LIVING_DEHUMI, STUDIO_DEHUMI, WORKBENCH, body  # noqa: E402
+from test_register import DEHUMI_B, DEHUMI_A, AC_REGISTER, body  # noqa: E402
 
-# LivingRoom AC read-all at 05:32Z Dec 19 (filter alert on).
-LIVING_AC_ALL = ('4F00080000000100000200030300180400170500000800010B00000C00000F0000110000'
-                 '1200011500001700001A00001B00001E00011F00002100152200482300002400002700'
-                 '072857B3290000D6')
+# Synthetic AC reply with an active filter alert.
+AC_ALL = '3101080000010100030200000300190400170800010C001E0F00001200011B00001E00011F00002100152700072801F4E5'
 
 
 def reg(hexstr):
@@ -28,7 +26,7 @@ def keys(features):
 
 
 def test_uj_features_from_register():
-    got = keys(feat.available_features(1, reg(WORKBENCH)['services']))
+    got = keys(feat.available_features(1, reg(AC_REGISTER)['services']))
     for item in [('sleep', 'switch'), ('nanoe', 'switch'), ('econavi', 'switch'),
                  ('boost', 'switch'), ('mildew_proof', 'switch'),
                  ('beeper', 'switch'), ('display', 'select'),
@@ -44,7 +42,7 @@ def test_uj_features_from_register():
 
 
 def test_dehumidifier_features_from_register():
-    studio = keys(feat.available_features(4, reg(STUDIO_DEHUMI)['services']))
+    studio = keys(feat.available_features(4, reg(DEHUMI_A)['services']))
     assert ('nanoe', 'switch') in studio and ('beeper', 'switch') in studio
     assert ('off_timer', 'number') in studio and ('error_code', 'sensor') in studio
     assert ('filter_reset', 'button') not in studio
@@ -75,7 +73,7 @@ def test_decode_and_encode():
 
 
 def test_select_options_and_ranges():
-    services = reg(WORKBENCH)['services']
+    services = reg(AC_REGISTER)['services']
     display = next(f for f in feat.AC_FEATURES if f.key == 'display')
     assert feat.select_options(display, services[0x1F]) == [
         (0, 'bright'), (1, 'dim'), (2, 'off'), (3, 'auto')]
@@ -84,7 +82,7 @@ def test_select_options_and_ranges():
     timer = next(f for f in feat.AC_FEATURES if f.key == 'on_timer')
     assert feat.number_range(timer, services[0x0B]) == (0, 1440)
     dehumi_timer = feat.DEHUMIDIFIER_FEATURES[0]
-    assert feat.number_range(dehumi_timer, reg(STUDIO_DEHUMI)['services'][0x02]) == (0, 12)
+    assert feat.number_range(dehumi_timer, reg(DEHUMI_A)['services'][0x02]) == (0, 12)
 
 
 class FakeModule:
@@ -92,7 +90,7 @@ class FakeModule:
         self.states = dict(states)
         self.writes = []
         self.failures = 0
-        self.host = '192.168.21.193'
+        self.host = '192.0.2.13'
         self._register = register
 
     async def read_all(self, max_age=2.0):
@@ -107,12 +105,12 @@ class FakeModule:
         return self._register
 
 
-def living_ac(monkeypatch=None):
-    register = reg(WORKBENCH)
-    dev = catalog.device_from_scan({'host': '192.168.21.193', 'mac': '02a0b0000004',
-                                    'register': register}, 'LivingRoom')
+def example_ac(monkeypatch=None):
+    register = reg(AC_REGISTER)
+    dev = catalog.device_from_scan({'host': '192.0.2.13', 'mac': '02a0b0000004',
+                                    'register': register}, 'TestAC')
     c = core()
-    module = FakeModule(local.parse_all_states(local.parse_reply(body(LIVING_AC_ALL))),
+    module = FakeModule(local.parse_all_states(local.parse_reply(body(AC_ALL))),
                         register)
     c.local_modules[dev['GWID']] = module
     appliance = PanasonicAppliance(dev, c)
@@ -120,7 +118,7 @@ def living_ac(monkeypatch=None):
 
 
 def test_appliance_reads_filter_alert_and_resets_it():
-    appliance, module = living_ac()
+    appliance, module = example_ac()
     assert appliance.async_load_register is not None
     asyncio.run(appliance.async_load_register())
     assert asyncio.run(appliance.async_update_features()) is True
@@ -137,7 +135,7 @@ def test_appliance_reads_filter_alert_and_resets_it():
 
 
 def test_appliance_switch_by_key():
-    appliance, module = living_ac()
+    appliance, module = example_ac()
     asyncio.run(appliance.async_load_register())
     asyncio.run(appliance.async_update_features())
     assert asyncio.run(appliance.async_set_feature('econavi', True)) is True
@@ -148,7 +146,7 @@ def test_appliance_switch_by_key():
 
 
 def test_read_only_feature_cannot_be_written():
-    appliance, _ = living_ac()
+    appliance, _ = example_ac()
     asyncio.run(appliance.async_load_register())
     try:
         asyncio.run(appliance.async_set_feature(appliance.get_feature('power'), 1))
@@ -163,24 +161,24 @@ def test_unlisted_cloud_device_gets_list_from_register(monkeypatch):
     module answers REGISTER."""
     api = PanaSmart()
     api.appliances = api.core.appliances
-    register = reg(LIVING_DEHUMI)
+    register = reg(DEHUMI_B)
     dev = {'DeviceID': 1, 'DeviceType': 4, 'NickName': 'NewDehumi', 'AreaID': 7,
            'ModelType': 'XYZ', 'Model': 'F-YNEW', 'GWID': '02A0B0000003',
            'auth': 'a', 'CommandList': None}
     api.core.unlisted_devices.append(dev)
 
     async def check(ip, mac):
-        return ip == '192.168.21.194'
+        return ip == '192.0.2.14'
     monkeypatch.setattr(api, 'async_check_module', check)
 
     async def fake_register(self):
         return register
     monkeypatch.setattr(local.LocalModule, 'register', fake_register)
-    added = asyncio.run(api.async_add_unlisted({'02:a0:b0:00:00:03': '192.168.21.194',
-                                                 '02a0b0000003': '192.168.21.194'}))
+    added = asyncio.run(api.async_add_unlisted({'02:a0:b0:00:00:03': '192.0.2.14',
+                                                 '02a0b0000003': '192.0.2.14'}))
     assert [a.get_name() for a in added] == ['NewDehumi']
     assert api.core.unlisted_devices == []
-    assert api.get_all_appliances()[0].get_local_host() == '192.168.21.194'
+    assert api.get_all_appliances()[0].get_local_host() == '192.0.2.14'
     assert dev['CommandList']['Source'] == 'register'
     assert '智慧節能' in added[0].get_preset_mode_list()
     assert ('nanoe', 'switch') in keys(added[0].get_features())
@@ -197,7 +195,7 @@ def test_unlisted_device_skipped_without_module():
 
 
 def test_pm25_only_when_listed():
-    services = dict(reg(WORKBENCH)['services'])
+    services = dict(reg(AC_REGISTER)['services'])
     assert ('pm25', 'sensor') not in keys(feat.available_features(1, services))
     services[0x37] = {'writable': False, 'hi': 0, 'lo': 255, 'value': 255}
     services[0x38] = {'writable': True, 'hi': 0, 'lo': 3, 'value': 3}

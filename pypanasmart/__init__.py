@@ -1,6 +1,6 @@
 """Control Taiwan Panasonic Smart App appliances on the LAN (TaiSEIA 101 over
 the Wi-Fi module's SOAP port) and through the Smart App cloud."""
-__version__ = "2.2.1"
+__version__ = "2.2.2"
 import asyncio
 import logging
 import time
@@ -34,10 +34,13 @@ class PanaSmart:
     """Panasonic SMART appliances control interface with SAAnet 4 protocol."""
 
     def __init__(self, debug=False, token_path=None):
-        """Initialize the interface. token_path: file to cache the Smart
-        App token in (default: a file in the temp dir)."""
-        self.appliances = None
+        """Keep tokens in memory by default. Set token_path to cache one account's token on disk."""
         self.core = core(debug, token_path)
+        self._reset_devices()
+
+    def _reset_devices(self):
+        self.appliances = None
+        self.__dict__.pop('all_appliances', None)
         self.local_hosts = {}
         self.cloud_only = set()
         self.local_enabled = False
@@ -47,6 +50,7 @@ class PanaSmart:
         
         
     async def init(self, username, password, session=None, host=PANASMARTHOST):
+        self._reset_devices()
         self.appliances = await self.core.init(username, password, session, host)
         return self.appliances
 
@@ -136,8 +140,8 @@ class PanaSmart:
                     continue
                 try:
                     register = await LocalModule(ip).register()
-                except LocalError as err:
-                    _LOGGER.debug("%s: REGISTER failed: %s", dev.get('NickName'), err)
+                except LocalError:
+                    _LOGGER.debug("REGISTER failed.")
                     continue
             command_list = command_list_from_register(register)
             if not command_list['list']:
@@ -216,8 +220,8 @@ class PanaSmart:
         """True when ip answers /device.xml with this MAC (or mac is None)."""
         try:
             info = await LocalModule(ip).device_xml()
-        except LocalError as err:
-            _LOGGER.debug("No module at %s: %s", ip, err)
+        except LocalError:
+            _LOGGER.debug("No local module found.")
             return False
         return not mac or info.get('mac') == mac
 

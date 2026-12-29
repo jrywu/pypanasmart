@@ -50,7 +50,7 @@ from pypanasmart import PanaSmart
 
 async def main():
     api = PanaSmart()
-    appliances = await api.async_init_local_only(["192.168.1.0/24"])
+    appliances = await api.async_init_local_only(["192.0.2.0/24"])
     for a in appliances:
         await a.async_update()
         print(a.get_name(), a.get_model(), a.get_local_host(), a.get_status())
@@ -60,7 +60,7 @@ asyncio.run(main())
 
 ### With a Smart App account
 
-`token_path` specifies where to save the Smart App login token. The module creates the file after the first successful login and reuses it for subsequent logins. The default is `cptoken.json` in the system temporary directory.
+By default, the module keeps the Smart App login token in memory only. To reuse the token on subsequent logins, set `token_path` to a separate file for each account. The module creates the file after the first successful login.
 
 Do not publish or share this file.
 
@@ -74,7 +74,7 @@ async def main():
         api = PanaSmart(token_path="/path/to/token.json")
         await api.async_login("user", "password", session)
         await api.async_setup_local(scan=True)
-        ac = api.get_appliance_by_name("LivingRoom")
+        ac = api.get_appliance_by_name("TestAC")
         if ac is not None and ac.get_feature("econavi") is not None:
             await ac.async_set_feature("econavi", True)
 

@@ -2,7 +2,7 @@
 
 [使用方法](../README.md) · [English](API.en.md)
 
-版本 2.2.1。公開類別為 `PanaSmart` 與 `Appliance`（`PanasonicAppliance` 的別名）。`async` 表示非同步方法。
+版本 2.2.2。公開類別為 `PanaSmart` 與 `Appliance`（`PanasonicAppliance` 的別名）。`async` 表示非同步方法。
 
 ## 目錄
 
@@ -40,7 +40,7 @@
 | 參數 | 型別 | 預設值 | 說明 |
 | --- | --- | --- | --- |
 | `debug` | `bool` | `False` | 啟用除錯記錄。預設關閉。 |
-| `token_path` | `str / os.PathLike / None` | `None` | 登入權杖快取檔案的完整路徑。None 使用系統暫存目錄下的 cptoken.json。父目錄須存在且可寫入。每個帳號應使用不同的私密檔案。 |
+| `token_path` | `str / os.PathLike / None` | `None` | 登入權杖快取檔案的完整路徑。設為 `None` 時，模組只在記憶體中保留權杖。父目錄須存在且可寫入。每個帳號應使用不同的私密檔案。 |
 
 **傳回值** `PanaSmart` — 建立用戶端，尚未登入或探索家電。
 

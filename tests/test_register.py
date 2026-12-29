@@ -1,4 +1,4 @@
-"""REGISTER answers from Jeremy's six modules (read Dec 19, 2026)."""
+"""Test REGISTER replies for three module types."""
 import asyncio
 import pathlib
 import sys
@@ -7,12 +7,12 @@ sys.path.insert(0, str(pathlib.Path(__file__).parents[1]))
 
 from pypanasmart import local  # noqa: E402
 
-WORKBENCH = ('6A0000040003000150616E61736F6E696300554A2D32343436304131300080000381001F82003F'
+AC_REGISTER = ('6A0000040003000150616E61736F6E696300554A2D32343436304131300080000381001F82003F'
              '83101E04F73C8500038800038B05A08C05A08F003F9100FF9200031500FF9700039A00039B0003'
              '9E00039F000F21F73C22FFFF2300FF2400FF2700FFA800FF2900FF2F')
-STUDIO_DEHUMI = ('450000040003000450616E61736F6E696300465954572D31333231303131390080000381007F'
+DEHUMI_A = ('450000040003000450616E61736F6E696300465954572D31333231303131390080000381007F'
                  '82000C84000607000089000F0A00008D00038E000F1200009800039D0000D8')
-LIVING_DEHUMI = ('450000040003000450616E61736F6E696300465954572D323631353041303300800003811E59'
+DEHUMI_B = ('450000040003000450616E61736F6E696300465954572D323631353041303300800003811E59'
                  '82000C84007F0700638900010A00038D00038E000F12FFFF9800039DFFFF8D')
 
 
@@ -26,7 +26,7 @@ def test_register_frame_checksum():
 
 
 def test_uj_register_decodes():
-    info = local.parse_register(local.parse_reply(body(WORKBENCH)))
+    info = local.parse_register(local.parse_reply(body(AC_REGISTER)))
     assert info['brand'] == 'Panasonic' and info['model'] == 'UJ-24460A10'
     assert info['device_type'] == 1 and info['saanet_version'] == '4.0'
     s = info['services']
@@ -39,8 +39,8 @@ def test_uj_register_decodes():
 
 
 def test_dehumidifier_registers_decode():
-    studio = local.parse_register(local.parse_reply(body(STUDIO_DEHUMI)))
-    living = local.parse_register(local.parse_reply(body(LIVING_DEHUMI)))
+    studio = local.parse_register(local.parse_reply(body(DEHUMI_A)))
+    living = local.parse_register(local.parse_reply(body(DEHUMI_B)))
     assert studio['model'] == 'FYTW-13210119' and living['model'] == 'FYTW-26150A03'
     assert studio['device_type'] == living['device_type'] == 4
     assert studio['services'][0x1D]['writable']
@@ -49,40 +49,40 @@ def test_dehumidifier_registers_decode():
 
 
 ROUTE = """Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT
-enp0s18\t00000000\t0114A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0
-enp0s18\t0014A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0
-enp0s19\t0015A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0
-docker0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0
-hassio\t00001EAC\t00000000\t0001\t0\t0\t0\t0000FEFF\t0\t0\t0
-big\t0000000A\t00000000\t0001\t0\t0\t0\t000000FF\t0\t0\t0
+eth0\t00000000\t010200C0\t0003\t0\t0\t100\t00000000\t0\t0\t0
+eth0\t000200C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0
+eth1\t006433C6\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0
+docker0\t007100CB\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0
+hassio\t007100CB\t00000000\t0001\t0\t0\t0\t0000FEFF\t0\t0\t0
+big\t000000C0\t00000000\t0001\t0\t0\t0\t000000FF\t0\t0\t0
 """
 
 
 def test_route_table_networks():
-    assert local.parse_route_table(ROUTE) == ['192.168.20.0/24', '192.168.21.0/24']
+    assert local.parse_route_table(ROUTE) == ['192.0.2.0/24', '198.51.100.0/24']
 
 
 def test_scan_finds_modules(monkeypatch):
     import asyncio
 
     async def port_open(host, port=local.LOCAL_PORT, timeout=0.6):
-        return host in ('192.168.21.189', '192.168.21.5', '192.168.21.190')
+        return host in ('192.0.2.11', '192.0.2.5', '192.0.2.12')
 
     async def device_xml(self):
-        if self.host == '192.168.21.5':
+        if self.host == '192.0.2.5':
             raise local.LocalError('not a module')
-        return {'mac': {'192.168.21.189': '02a0b0000001',
-                        '192.168.21.190': '02a0b0000002'}[self.host]}
+        return {'mac': {'192.0.2.11': '02a0b0000001',
+                        '192.0.2.12': '02a0b0000002'}[self.host]}
 
     async def register(self):
-        if self.host == '192.168.21.190':
+        if self.host == '192.0.2.12':
             raise local.LocalRefused('no')
-        return local.parse_register(local.parse_reply(body(STUDIO_DEHUMI)))
+        return local.parse_register(local.parse_reply(body(DEHUMI_A)))
     monkeypatch.setattr(local, 'port_open', port_open)
     monkeypatch.setattr(local.LocalModule, 'device_xml', device_xml)
     monkeypatch.setattr(local.LocalModule, 'register', register)
-    found = asyncio.run(local.scan_networks(['192.168.21.0/24']))
-    assert [f['host'] for f in found] == ['192.168.21.189', '192.168.21.190']
+    found = asyncio.run(local.scan_networks(['192.0.2.0/24']))
+    assert [f['host'] for f in found] == ['192.0.2.11', '192.0.2.12']
     assert found[0]['register']['model'] == 'FYTW-13210119'
     assert found[1]['register'] is None
 
@@ -92,8 +92,8 @@ def test_command_list_from_uj_register_matches_hardcoded_essentials():
     from pypanasmart.core import core
     from pypanasmart.PanasonicAppliance import (
         PanasonicAppliance)
-    reg = local.parse_register(local.parse_reply(body(WORKBENCH)))
-    found = {'host': '192.168.21.190', 'mac': '02a0b0000002', 'register': reg}
+    reg = local.parse_register(local.parse_reply(body(AC_REGISTER)))
+    found = {'host': '192.0.2.12', 'mac': '02a0b0000002', 'register': reg}
     dev = catalog.device_from_scan(found)
     assert dev['NickName'] == 'UJ 0002' and dev['GWID'] == '02A0B0000002'
     cmds = {c['CommandType']: c for c in dev['CommandList']['list']}
@@ -113,7 +113,7 @@ def test_command_list_from_dehumidifier_register():
     from pypanasmart.core import core
     from pypanasmart.PanasonicAppliance import (
         PanasonicAppliance)
-    reg = local.parse_register(local.parse_reply(body(LIVING_DEHUMI)))
+    reg = local.parse_register(local.parse_reply(body(DEHUMI_B)))
     dev = catalog.device_from_scan({'host': 'x', 'mac': '02a0b0000003', 'register': reg})
     a = PanasonicAppliance(dev, core())
     assert a.humidity_mode_list[0] == '40%' and a.humidity_mode_list[-1] == '70%'
@@ -124,17 +124,17 @@ def test_command_list_from_dehumidifier_register():
 def test_local_only_never_uses_cloud(monkeypatch):
     import asyncio
     from pypanasmart import PanaSmart
-    reg = local.parse_register(local.parse_reply(body(LIVING_DEHUMI)))
+    reg = local.parse_register(local.parse_reply(body(DEHUMI_B)))
 
     async def scan(networks, **kw):
-        return [{'host': '192.168.21.194', 'mac': '02a0b0000003', 'xml': {}, 'register': reg}]
+        return [{'host': '192.0.2.14', 'mac': '02a0b0000003', 'xml': {}, 'register': reg}]
     lib = sys.modules['pypanasmart']
     monkeypatch.setattr(lib, 'scan_networks', scan)
     api = PanaSmart()
-    apps = asyncio.run(api.async_init_local_only(networks=['192.168.21.0/24'],
-                                                 names={'02A0B0000003': 'DehumiLiving'}))
-    assert [a.get_name() for a in apps] == ['DehumiLiving']
-    assert apps[0].get_local_host() == '192.168.21.194'
+    apps = asyncio.run(api.async_init_local_only(networks=['192.0.2.0/24'],
+                                                 names={'02A0B0000003': 'DryerB'}))
+    assert [a.get_name() for a in apps] == ['DryerB']
+    assert apps[0].get_local_host() == '192.0.2.14'
 
     async def no_cloud(*a, **k):
         raise AssertionError('cloud used')
@@ -150,7 +150,7 @@ def test_local_only_never_uses_cloud(monkeypatch):
 def test_humidity_service_as_range_or_mask():
     """F-Y24EX answers 0x04 as a range (hi 0, lo 6); F-YV34NNK as a mask."""
     from pypanasmart import catalog
-    for hexstr in (STUDIO_DEHUMI, LIVING_DEHUMI):
+    for hexstr in (DEHUMI_A, DEHUMI_B):
         reg = local.parse_register(local.parse_reply(body(hexstr)))
         humidity = next(c for c in catalog.command_list_from_register(reg)['list']
                         if c['CommandType'] == '0x04')
@@ -163,9 +163,9 @@ def test_lan_only_studio_dehumidifier_reads_target_humidity():
     from pypanasmart import catalog
     from pypanasmart.core import core
     from pypanasmart.PanasonicAppliance import PanasonicAppliance
-    reg = local.parse_register(local.parse_reply(body(STUDIO_DEHUMI)))
+    reg = local.parse_register(local.parse_reply(body(DEHUMI_A)))
     dev = catalog.device_from_scan({'host': 'x', 'mac': '02a0b0000001', 'register': reg},
-                                   'DehumiStudio')
+                                   'DryerA')
 
     class Module:
         host, failures = 'x', 0

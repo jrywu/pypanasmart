@@ -2,7 +2,7 @@
 
 [Usage](README.en.md) · [繁體中文](API.md)
 
-Version 2.2.1. The public classes are `PanaSmart` and `Appliance` (an alias for `PanasonicAppliance`). The prefix `async` marks coroutine methods.
+Version 2.2.2. The public classes are `PanaSmart` and `Appliance` (an alias for `PanasonicAppliance`). The prefix `async` marks coroutine methods.
 
 ## Contents
 
@@ -40,7 +40,7 @@ Each `PanaSmart` instance tracks its own limits.
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `debug` | `bool` | `False` | Enable diagnostic logging. Disabled by default. |
-| `token_path` | `str / os.PathLike / None` | `None` | Path to the private login token file. None selects cptoken.json in the system temporary directory. The parent directory must exist and allow writes. Each account needs a separate file. |
+| `token_path` | `str / os.PathLike / None` | `None` | Path to the private login token file. With `None`, the client keeps the token in memory only. The parent directory must exist and allow writes. Each account needs a separate file. |
 
 **Returns** `PanaSmart` — Creates a client without signing in or discovering appliances.
 

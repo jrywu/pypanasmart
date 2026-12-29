@@ -1,6 +1,5 @@
 
 import collections
-import json
 import logging
 import datetime
 
@@ -96,13 +95,9 @@ class PanasonicAppliance:
                         self.preset_mode_by_value[value] = preset_mode
                         self.preset_value_by_mode[preset_mode] = value
                         self.preset_mode_list.append(preset_mode)
-                    if(self.debug):
-                        _LOGGER.debug('Supported dehumi preset modes:'+json.dumps(self.preset_mode_list))
                 elif self.type not in feat.FEATURES:
                     _LOGGER.warning('Unsupported device type: %d', self.type)
                 # Other known types (purifier, ERV, ...) use features only.
-                if(self.debug):
-                    _LOGGER.debug('Supported operation mode list:'+json.dumps(self.operation_mode_list))
             elif ctype == '0x02' and self.type == 1: #AC supported fan modes
                 for mode in command['Parameters']:
                     if mode[0] == 'Auto':
@@ -114,16 +109,12 @@ class PanasonicAppliance:
                     if self.fan_max > self.fan_min:
                         for level in range(self.fan_min, self.fan_max+1):
                             self.fan_mode_list.append(str(level))
-                if(self.debug):
-                    _LOGGER.debug('Supported fan mode list:'+json.dumps(self.fan_mode_list))
             elif ctype == '0x03' and self.type == 1: #AC supported temperature range
                 for mode in command['Parameters']:
                     if mode[0] == 'Min':
                         self.temp_min = int(mode[1])
                     if mode[0] == 'Max':
                         self.temp_max = int(mode[1])
-                if(self.debug):
-                    _LOGGER.debug('Supported min target temperature ='+ str(self.temp_min) + '; Supported max target temperature=' + str(self.temp_max))
             elif ctype == '0x0f' and self.type == 1: #AC supported swing mode list
                 for mode in command['Parameters']:
                     if mode[0] == 'Auto':
@@ -135,8 +126,6 @@ class PanasonicAppliance:
                     if self.swing_max > self.swing_min:
                         for level in range(self.swing_min, self.swing_max+1):
                             self.swing_mode_list.append(str(level))
-                if(self.debug):
-                    _LOGGER.debug('Supported swing mode list:'+json.dumps(self.swing_mode_list))
             elif ctype == '0x0e' and self.type == 4: #Dehumidifer supported fan mode list
                 for mode in command['Parameters']:
                     value = int(mode[1])
@@ -151,8 +140,6 @@ class PanasonicAppliance:
                     #     self.fan_mode_list.append('standard')
                     # if mode[1] == 3:
                     #     self.fan_mode_list.append('quiet')
-                if(self.debug):
-                    _LOGGER.debug('Supported fan mode list:'+json.dumps(self.fan_mode_list))
             elif ctype == '0x09' and self.type == 4: #Dehumidifer supported swing mode list
                 for mode in command['Parameters']:
                     value = int(mode[1])
@@ -167,15 +154,11 @@ class PanasonicAppliance:
                     #     self.swing_mode_list.append('up')
                     # if mode[1] == 3:
                     #     self.swing_mode_list.append('all')
-                if(self.debug):
-                    _LOGGER.debug('Supported swing mode list:'+json.dumps(self.swing_mode_list))
             elif ctype == '0x04' and self.type == 4: #Dehumidifer supported himidity mode list
                 for mode in command['Parameters']:
                     self.humidity_mode_list.append(mode[0])
                 self.humidity_min = int(self.humidity_mode_list[0][0:2])
                 self.humidity_max = int(self.humidity_mode_list[-1][0:2])
-                if(self.debug):
-                    _LOGGER.debug('Supported humidity mode list:'+json.dumps(self.humidity_mode_list))
 
     def _status_failed(self, message):
         """Log a failed status read; quiet while the cloud limit holds it."""
@@ -256,8 +239,8 @@ class PanasonicAppliance:
         self._register_tried = True
         try:
             self.set_register(await module.register())
-        except LocalError as err:
-            _LOGGER.debug("%s: REGISTER failed: %s", self.name, err)
+        except LocalError:
+            _LOGGER.debug("REGISTER failed.")
         return self.register_services is not None
 
     def get_features(self):
@@ -314,8 +297,8 @@ class PanasonicAppliance:
             # module's read-all is all there is, and it is polled often.
             try:
                 states = await module.read_all()
-            except LocalError as err:
-                _LOGGER.debug("%s: feature read failed: %s", self.name, err)
+            except LocalError:
+                _LOGGER.debug("feature read failed.")
                 return False
             for code in codes:
                 if states.get(code) is None:
@@ -444,8 +427,8 @@ class PanasonicAppliance:
             return False
         try:
             states = await module.read_all()
-        except LocalError as err:
-            _LOGGER.debug("%s: energy counter read failed: %s", self.name, err)
+        except LocalError:
+            _LOGGER.debug("energy counter read failed.")
             # The counter keeps counting; the next good read covers the gap.
             return self.energy.source == SOURCE_LOCAL
         return self.energy.update_counter(states.get(code), now)
@@ -538,8 +521,6 @@ class PanasonicAppliance:
                     self.operation_mode = self.ac_operation_mode_list[int(info[1]['status'])]
                 self.inside_temperature = int(info[2]['status'])
                 self._sample('inside_temperature', self.inside_temperature)
-                _LOGGER.debug(
-                    "%s:async_update():%s", self.name, json.dumps(self.get_status()))
             info = await self.core.device_status(self.device,[0x21,3,2,0xf])
             if info is None or len(info) != 4:
                 self._status_failed("%s async_update() failed.")
@@ -556,9 +537,6 @@ class PanasonicAppliance:
                     self.swing_mode = 'auto'
                 else:
                     self.swing_mode = str(info[3]['status'])
-                #if(self.debug): _LOGGER.debug(self.get_status())
-                _LOGGER.debug(
-                    "%s:async_update():%s", self.name, json.dumps(self.get_status()))
 
         if self.type == 4:# and self.power != 'off': #Dehumidifier
             info = await self.core.device_status(self.device,
@@ -567,8 +545,6 @@ class PanasonicAppliance:
                 self._status_failed("%s async_update() failed.")
                 return False
             else:
-                if(self.debug):
-                    _LOGGER.debug(f'info:{info}')
                 if info[1]['status'] is not None and info[1]['status'] == '0':
                     self.power = 'off'
                     self.operation_mode = 'off'
@@ -584,14 +560,10 @@ class PanasonicAppliance:
                 self.target_humidity = self._humidity_from_index(info[5]['status'])
                 await self.async_update_fan_swing_mode()
 
-                if(self.debug):
-                    _LOGGER.debug(self.get_status())
-                _LOGGER.debug(
-                    "%s:async_update():%s", self.name, json.dumps(self.get_status()))
         try:
             await self.async_update_features()
-        except Exception as err:  # noqa: BLE001 - extras must not break the update
-            _LOGGER.debug("%s: feature update failed: %s", self.name, err)
+        except Exception:  # noqa: BLE001 - extras must not break the update
+            _LOGGER.debug("feature update failed.")
         return True
 
     def get_status(self):

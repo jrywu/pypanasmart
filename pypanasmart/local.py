@@ -387,8 +387,8 @@ async def scan_networks(networks, port: int = LOCAL_PORT, concurrency: int = 64,
                  'register': None}
         try:
             found['register'] = await module.register()
-        except LocalError as err:
-            _LOGGER.debug('%s: no REGISTER answer: %s', host, err)
+        except LocalError:
+            _LOGGER.debug('%s: no REGISTER answer', host)
         return found
 
     results = await asyncio.gather(*(probe(h) for h in hosts))
@@ -489,10 +489,10 @@ class LocalModule:
             await asyncio.sleep(VERIFY_DELAY)
             try:
                 states = await self.read_all(max_age=0)
-            except LocalError as err:
+            except LocalError:
                 # The module accepted the frame; don't let a failed read-back
                 # send the command a second time through the cloud.
-                _LOGGER.debug('%s: could not read back code 0x%02X: %s', self.host, code, err)
+                _LOGGER.debug('%s: could not read back code 0x%02X', self.host, code)
                 return True
             if code not in states or states[code] == value:
                 return True

@@ -11,14 +11,14 @@ _SPEC = importlib.util.spec_from_file_location(
 local = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(local)
 
-# Read-all replies captured from Jeremy's units on 2026-12-19.
-CAPTURED = {
-    'DehumiStudio': '2800080000000100060200000400040700390900000A00000D00010E00001200001800011D4E1F5D',
-    'DehumiLiving': '28000800000101000002000004000307003A0900000A00000D00010E00001200001800011D1D2B39',
-    'Workbench': '4F00080000000100030200000300190400170500000800010B00000C00000F00001100001200001500001700001A00001B00001E00011F000021001522001623001624000027000028025929000026',
-    'Studio': '4F00080000000100030200050300180400180500000800010B00000C00000F00001100071200011500001700001A00001B00001E00011F000021001522002323000024000027000728296B29000016',
-    'BedRoom': '4F00080000000100030200030300160400190500000800000B00000C00000F00041100051200001500001700001A00001B00011E00011F0000210015220016230016240000270000280F6229000013',
-    'LivingRoom': '4F00080000000100030200030300180400190500000800010B00000C00000F00001100001200011500001700001A00001B00001E00011F000021001522004823000024000027000F2857B1290000D1',
+# Synthetic read-all replies for two appliance types.
+REPLIES = {
+    'DryerA': '1300080000000100060400040700390A000028',
+    'DryerB': '0D040800000101000307003A3F',
+    'AC1': '3101080000010100030200000300190400170800010C001E0F00001200011B00001E00011F00002100152700072801F4E5',
+    'AC2': '0D010800000001000003001214',
+    'AC3': '0D010800000101000204001416',
+    'AC4': '10010800000101000403001A04001C1C',
 }
 
 
@@ -34,7 +34,7 @@ def test_frames():
 
 
 def test_soap_and_request():
-    req = local.build_request('192.168.21.189', local.read_all_frame()).decode()
+    req = local.build_request('192.0.2.11', local.read_all_frame()).decode()
     assert req.startswith('POST /SmartHome/Control HTTP/1.1\r\n')
     assert 'SOAPACTION: "urn:schemas-upnp-org:service:SwitchPower:1#SetSaanet"' in req
     assert '<NewSaanetValue>060008FFFF0E</NewSaanetValue>' in req
@@ -42,28 +42,28 @@ def test_soap_and_request():
     assert f'Content-Length: {len(body.encode())}' in req
 
 
-@pytest.mark.parametrize('name', CAPTURED)
-def test_captured_replies_parse(name):
-    raw = local.parse_reply(reply(CAPTURED[name]))
+@pytest.mark.parametrize('name', REPLIES)
+def test_read_all_replies_parse(name):
+    raw = local.parse_reply(reply(REPLIES[name]))
     states = local.parse_all_states(raw)
     assert 0x00 in states and 0x01 in states
 
 
 def test_dehumidifier_values():
-    s = local.parse_all_states(local.parse_reply(reply(CAPTURED['DehumiStudio'])))
-    assert local.device_type_of(local.parse_reply(reply(CAPTURED['DehumiStudio']))) == 0
+    s = local.parse_all_states(local.parse_reply(reply(REPLIES['DryerA'])))
+    assert local.device_type_of(local.parse_reply(reply(REPLIES['DryerA']))) == 0
     assert s[0x00] == 0          # off
     assert s[0x01] == 6          # mode 6 (humidity setting)
     assert s[0x04] == 4          # target index 4 = 60%
     assert s[0x07] == 0x39       # 57 %
     assert s[0x0A] == 0          # tank not full
     assert 0x50 not in s
-    s = local.parse_all_states(local.parse_reply(reply(CAPTURED['DehumiLiving'])))
+    s = local.parse_all_states(local.parse_reply(reply(REPLIES['DryerB'])))
     assert s[0x00] == 1 and s[0x07] == 58
 
 
 def test_ac_values():
-    s = local.parse_all_states(local.parse_reply(reply(CAPTURED['Workbench'])))
+    s = local.parse_all_states(local.parse_reply(reply(REPLIES['AC1'])))
     assert s[0x03] == 25         # setpoint
     assert s[0x04] == 23         # indoor
     assert s[0x21] == 0x15       # outdoor 21
@@ -108,7 +108,7 @@ def test_module_against_fake_server():
         async def handle(reader, writer):
             data = await reader.read(4096)
             seen.append(data)
-            frame = 'FFFFFFFFFFFF' if b'NewSaanetValue>0604' in data else CAPTURED['DehumiStudio']
+            frame = 'FFFFFFFFFFFF' if b'NewSaanetValue>0604' in data else REPLIES['DryerA']
             body = reply(frame).encode()
             writer.write(b'HTTP/1.1 200 OK\nContent-Type: text/xml\nContent-Length: '
                          + str(len(body)).encode() + b'\n\n' + body)

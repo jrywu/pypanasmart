@@ -52,7 +52,7 @@ from pypanasmart import PanaSmart
 
 async def main():
     api = PanaSmart()
-    appliances = await api.async_init_local_only(["192.168.1.0/24"])
+    appliances = await api.async_init_local_only(["192.0.2.0/24"])
     for a in appliances:
         await a.async_update()
         print(a.get_name(), a.get_model(), a.get_local_host(), a.get_status())
@@ -62,7 +62,7 @@ asyncio.run(main())
 
 ### 使用 Smart App 帳號
 
-`token_path` 指定儲存 Smart App 登入權杖的檔案路徑。首次登入成功後，模組會自動建立檔案，供後續登入使用。若未指定，預設使用系統暫存目錄下的 `cptoken.json`。
+預設只在記憶體中保留 Smart App 登入權杖。若要在下次登入時重用權杖，請用 `token_path` 為每個帳號指定不同的檔案路徑。模組會在首次登入成功後建立檔案。
 
 請勿公開或分享此檔案。
 
@@ -76,7 +76,7 @@ async def main():
         api = PanaSmart(token_path="/path/to/token.json")
         await api.async_login("user", "password", session)
         await api.async_setup_local(scan=True)
-        ac = api.get_appliance_by_name("LivingRoom")
+        ac = api.get_appliance_by_name("TestAC")
         if ac is not None and ac.get_feature("econavi") is not None:
             await ac.async_set_feature("econavi", True)
 

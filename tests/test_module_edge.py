@@ -299,10 +299,10 @@ def test_failed_read_back_does_not_report_failure(monkeypatch):
 
 # ---- core: local first, cloud as fallback ---------------------------------------
 
-DEHUMI_DEVICE = {'DeviceID': 1, 'DeviceType': 4, 'NickName': 'DehumiStudio', 'AreaID': 1,
+DEHUMI_DEVICE = {'DeviceID': 1, 'DeviceType': 4, 'NickName': 'DryerA', 'AreaID': 1,
                  'ModelType': 'NNW-L', 'Model': 'F-Y24EX', 'GWID': '02a0b0000001',
                  'auth': 'x', 'CommandList': DEHUMIDIFIER_COMMAND_LIST}
-AC_DEVICE = {'DeviceID': 1, 'DeviceType': 1, 'NickName': 'Workbench', 'AreaID': 1,
+AC_DEVICE = {'DeviceID': 1, 'DeviceType': 1, 'NickName': 'AC1', 'AreaID': 1,
              'ModelType': 'UJ', 'Model': 'CS-UJ22BA2', 'GWID': '02a0b0000002',
              'auth': 'x', 'CommandList': UJ_COMMAND_LIST}
 
@@ -400,8 +400,8 @@ def test_core_control_bad_value_uses_cloud(monkeypatch):
 
 def test_set_local_host_none_turns_it_off():
     c = core()
-    c.set_local_host('abc', '10.0.0.1')
-    assert c.get_local_module({'GWID': 'abc'}).host == '10.0.0.1'
+    c.set_local_host('abc', '192.0.2.1')
+    assert c.get_local_module({'GWID': 'abc'}).host == '192.0.2.1'
     c.set_local_host('abc', None)
     assert c.get_local_module({'GWID': 'abc'}) is None
 
